@@ -13,6 +13,16 @@
 > **讀不到型號時也會中止（fail-closed），沒有任何略過的方法。** 如果以上來源都讀不到型號，安裝會中止並顯示
 > 「Could not read the model of this device. The installation was stopped to protect the modem.」（無法讀取這台裝置的型號，為了保護數據機，已停止安裝）。
 > 遇到這個訊息，請確認你使用的是**最新的 trhpltexx TWRP**。
+>
+> **更新：型號檢查改用 shell 腳本，並新增 E3006。**
+> - 型號檢查從靜態程式 `n910u_blcheck` 改成 POSIX sh 腳本 `install/bin/n910u_blcheck.sh`，由 TWRP 的 `/sbin/sh` 執行（找不到時改用 `/system/bin/sh`）。讀取來源和順序不變。
+> - 安裝畫面會先顯示一行讀到的型號和來源，例如 `Model check: detected N910U from ro.bootloader: N910UXXS2DQG6`。
+> - 錯誤碼：
+>   - `E3004`：確認是其他 N910 機型。
+>   - `E3005`：所有來源都讀不到型號。
+>   - `E3006: Model check program failed to run (status X)`：檢查程式本身沒有執行成功（無法啟動或當掉）。這**不代表**手機是其他機型。
+> - 三種情況都會停止安裝（fail-closed），沒有略過的方法。
+> - TWRP 的字型沒有中文字，所以安裝畫面上的所有訊息都只用英文（ASCII）。
 
 ## 這是什麼
 - 目標機型：Samsung Galaxy Note 4 **SM-N910U**（Exynos 5433 / universal5433，3GB RAM，代號 `trhpltexx`）。
@@ -33,8 +43,8 @@
 
 校驗（下載後用 `sha256sum 檔名` 比對）：
 ```
-7fbb83f4e9d364defbff331bf229744ae94a5275109e196601538439f73d5a4e  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-enforcing.zip
-db4cd57834b025d884a2c258f82e1cc161ba32bc93aeef43a854cae757773399  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-permissive.zip
+e915477ed63a522063e3815bb583d0de5894c297003ca523304a5bba6c88c8c5  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-enforcing.zip
+71e4b677d5abe67d48766220c7395d33c17fa0e68043f59f52efdbeaa6e1e247  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-permissive.zip
 45ac5bcbe96e7c2eedccdf84d7ad2c3e436a0c685c3d1b39a0c68764d7c0d7bf  boot-enforcing.img
 e12c68346afe1cd461d14284a385de010ac7fa7c165e2f9a3d1d12c6751d766a  boot-permissive.img
 ```
@@ -87,6 +97,11 @@ The installer checks the device name (`trhpltexx` or `trhplte`) and the Samsung 
 It reads the bootloader string from `ro.bootloader`, `ro.boot.bootloader`, `androidboot.bootloader=` in `/proc/cmdline`, and `/efs/imei/mps_code*`.
 If it positively identifies another N910 model it aborts with "This build is for SM-N910U (trhpltexx) only".
 If no model string can be read at all, the install **aborts** (fail-closed, E3005) with "Could not read the model of this device. The installation was stopped to protect the modem. Please check that your trhpltexx TWRP is up to date." There is no bypass.
+
+Update: the model check is now a POSIX sh script (`install/bin/n910u_blcheck.sh`, run with the recovery `/sbin/sh`, falling back to `/system/bin/sh`) instead of a static binary.
+Before deciding, the installer prints the detected source and value, e.g. `Model check: detected N910U from ro.bootloader: N910UXXS2DQG6`.
+Error codes: E3004 = another N910 model positively detected; E3005 = no model string readable; E3006 = "Model check program failed to run (status X)" (the check program itself could not run or crashed; this does **not** mean the phone is another model).
+All three stop the install (fail-closed, no bypass). All messages shown on the TWRP screen are ASCII English only, because this TWRP font has no CJK glyphs.
 
 Based on ananjaser1211/universal5433 lineage-18.1 trees plus official LineageOS lineage-20.0; no Lucaa1/salih4187/meronmert1 trees.
 Two zips: enforcing (main) and permissive (fallback). Recommended recovery: trhpltexx TWRP. Back up EFS first and do a clean flash.

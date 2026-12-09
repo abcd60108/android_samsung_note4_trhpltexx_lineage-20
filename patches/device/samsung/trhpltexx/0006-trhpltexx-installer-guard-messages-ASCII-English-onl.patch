@@ -1,0 +1,38 @@
+From 230a0e5cac223fb25a7b729cc5686ed54627dc45 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 21:04:58 +0800
+Subject: [PATCH 6/6] trhpltexx: installer guard messages ASCII English only
+ (TWRP font has no CJK glyphs)
+
+---
+ releasetools/releasetools.py | 13 ++++---------
+ 1 file changed, 4 insertions(+), 9 deletions(-)
+
+diff --git a/releasetools/releasetools.py b/releasetools/releasetools.py
+index 0491c6f..0c3c48e 100644
+--- a/releasetools/releasetools.py
++++ b/releasetools/releasetools.py
+@@ -49,16 +49,11 @@ def FullOTA_Assertions(info):
+     s.AppendExtra('read_file("%s") == "0" || '
+                   '(read_file("%s") == "2560" && '
+                   'abort("E3004: This build is for SM-N910U (trhpltexx) only. '
+-                  'The bootloader/model of this device is not N910U. '
+-                  '此刷機檔僅適用 SM-N910U，請勿刷在 N910C 等其他機型。")) || '
++                  'The bootloader/model of this device is not N910U.")) || '
+                   '(read_file("%s") == "5120" && '
+                   'abort("E3005: Could not read the model of this device. '
+                   'The installation was stopped to protect the modem. '
+-                  'Please check that your trhpltexx TWRP is up to date. '
+-                  '無法讀取這台裝置的型號，為了保護數據機，已停止安裝。'
+-                  '請確認你的 trhpltexx TWRP 是最新版本。")) || '
++                  'Please check that your trhpltexx TWRP is up to date.")) || '
+                   'abort("E3006: Model check program failed to run (status " + '
+-                  'read_file("%s") + "). The installation was stopped to protect the modem. '
+-                  '型號檢查程式無法執行（狀態 " + read_file("%s") + "）。'
+-                  '為了保護數據機，已停止安裝。");'
+-                  % (RESULT, RESULT, RESULT, RESULT, RESULT))
++                  'read_file("%s") + "). The installation was stopped to protect the modem.");'
++                  % (RESULT, RESULT, RESULT, RESULT))
+-- 
+2.47.3
+
