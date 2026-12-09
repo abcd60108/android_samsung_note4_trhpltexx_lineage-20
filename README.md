@@ -10,13 +10,9 @@
 >    如果確認是其他機型（例如 N910C），安裝會中止並顯示「This build is for SM-N910U (trhpltexx) only」。
 >    讀 `/efs` 時如果它沒有掛載，安裝程式會以唯讀方式掛載，讀完再卸載。
 >
-> **讀不到型號時也會中止（fail-closed）。** 如果以上來源都讀不到型號，安裝會中止並顯示
-> 「Could not verify that this device is an SM-N910U」（無法確認這台裝置是 SM-N910U）。
-> 如果你確定這台是 SM-N910U，可以這樣略過「讀不到型號」的情況：
-> 1. 在 TWRP 的檔案管理，或用電腦透過 MTP，在 `/sdcard`、`/external_sd` 或 `/sdcard1`（內建或外接儲存空間）建立一個**空白檔案**，名稱為 `I_CONFIRM_SM-N910U`。
-> 2. 重新刷入。
->
-> 這個檔案**只能**略過「讀不到型號」的情況。如果安裝程式確認是 N910C 等其他機型，即使有這個檔案也一樣會中止。
+> **讀不到型號時也會中止（fail-closed），沒有任何略過的方法。** 如果以上來源都讀不到型號，安裝會中止並顯示
+> 「Could not read the model of this device. The installation was stopped to protect the modem.」（無法讀取這台裝置的型號，為了保護數據機，已停止安裝）。
+> 遇到這個訊息，請確認你使用的是**最新的 trhpltexx TWRP**。
 
 ## 這是什麼
 - 目標機型：Samsung Galaxy Note 4 **SM-N910U**（Exynos 5433 / universal5433，3GB RAM，代號 `trhpltexx`）。
@@ -37,8 +33,8 @@
 
 校驗（下載後用 `sha256sum 檔名` 比對）：
 ```
-103c2b644bd60b005e7c257a7419e1ef0d1468738dbc96a97bd8eb52e69b5890  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-enforcing.zip
-446177a94445abdabb737d43232ff012de59b70ff2dfc1d23de1cc75fe885568  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-permissive.zip
+7fbb83f4e9d364defbff331bf229744ae94a5275109e196601538439f73d5a4e  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-enforcing.zip
+db4cd57834b025d884a2c258f82e1cc161ba32bc93aeef43a854cae757773399  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-permissive.zip
 45ac5bcbe96e7c2eedccdf84d7ad2c3e436a0c685c3d1b39a0c68764d7c0d7bf  boot-enforcing.img
 e12c68346afe1cd461d14284a385de010ac7fa7c165e2f9a3d1d12c6751d766a  boot-permissive.img
 ```
@@ -90,9 +86,7 @@ Unofficial LineageOS 20 (Android 13) for the Samsung Galaxy Note 4 **SM-N910U (t
 The installer checks the device name (`trhpltexx` or `trhplte`) and the Samsung bootloader string, which must start with `N910U`.
 It reads the bootloader string from `ro.bootloader`, `ro.boot.bootloader`, `androidboot.bootloader=` in `/proc/cmdline`, and `/efs/imei/mps_code*`.
 If it positively identifies another N910 model it aborts with "This build is for SM-N910U (trhpltexx) only".
-If no model string can be read at all, the install now **aborts** (fail-closed) with "Could not verify that this device is an SM-N910U".
-To override only this unknown case, create an empty file named `I_CONFIRM_SM-N910U` in `/sdcard`, `/external_sd` or `/sdcard1` and flash again.
-The override never allows a positively detected different model (e.g. N910C).
+If no model string can be read at all, the install **aborts** (fail-closed, E3005) with "Could not read the model of this device. The installation was stopped to protect the modem. Please check that your trhpltexx TWRP is up to date." There is no bypass.
 
 Based on ananjaser1211/universal5433 lineage-18.1 trees plus official LineageOS lineage-20.0; no Lucaa1/salih4187/meronmert1 trees.
 Two zips: enforcing (main) and permissive (fallback). Recommended recovery: trhpltexx TWRP. Back up EFS first and do a clean flash.
