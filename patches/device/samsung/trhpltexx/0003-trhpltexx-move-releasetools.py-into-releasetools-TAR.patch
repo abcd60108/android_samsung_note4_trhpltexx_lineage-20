@@ -1,0 +1,18 @@
+From 64a4d44de592167715948cadf0ef178b84cc8813 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 12:54:45 +0800
+Subject: [PATCH 3/3] trhpltexx: move releasetools.py into releasetools/
+ (TARGET_RELEASETOOLS_EXTENSIONS dir)
+
+---
+ releasetools.py => releasetools/releasetools.py | 0
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename releasetools.py => releasetools/releasetools.py (100%)
+
+diff --git a/releasetools.py b/releasetools/releasetools.py
+similarity index 100%
+rename from releasetools.py
+rename to releasetools/releasetools.py
+-- 
+2.47.3
+

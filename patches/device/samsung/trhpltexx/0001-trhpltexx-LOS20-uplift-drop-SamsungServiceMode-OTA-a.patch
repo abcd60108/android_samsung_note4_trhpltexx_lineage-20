@@ -1,0 +1,42 @@
+From f4170885695d71ff1a896dc6125fcab8febd9e22 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 09:57:39 +0800
+Subject: [PATCH 1/3] trhpltexx: LOS20 uplift: drop SamsungServiceMode; OTA
+ assert also accepts trhplte/treltexx/trelte (N910U phones running treltexx
+ TWRP)
+
+---
+ BoardConfig.mk | 2 +-
+ device.mk      | 3 ---
+ 2 files changed, 1 insertion(+), 4 deletions(-)
+
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index 40e73ed..5408299 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -30,7 +30,7 @@ BOARD_MODEM_TYPE := xmm7260
+ BOARD_PROVIDES_LIBRIL := true
+ 
+ # Recovery
+-TARGET_OTA_ASSERT_DEVICE := trhpltexx
++TARGET_OTA_ASSERT_DEVICE := trhpltexx,trhplte,treltexx,trelte
+ 
+ # Inherit common board flags
+ include device/samsung/trelte-common/BoardConfigCommon.mk
+diff --git a/device.mk b/device.mk
+index ce04557..ae27d29 100644
+--- a/device.mk
++++ b/device.mk
+@@ -45,9 +45,6 @@ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/rootdir/cbd:$(TARGET_COPY_OUT_VENDOR)/bin/hw/cbd \
+     $(LOCAL_PATH)/rootdir/rild.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/rild.legacy.rc
+ 
+-PRODUCT_PACKAGES += \
+-    SamsungServiceMode
+-
+ # Permissions
+ PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.hardware.telephony.gsm.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.gsm.xml
+-- 
+2.47.3
+

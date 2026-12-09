@@ -1,0 +1,140 @@
+From 1e1ebf9d2e5112d4e9e5616f9ec2a12b4f14b870 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 10:16:21 +0800
+Subject: [PATCH 6/8] trelte-common: LOS20: drop
+ loggy/fingerprintd/cameraserver override, binderized camera provider, gcc
+ kernel, sepolicy dup cleanup
+
+---
+ BoardConfigCommon.mk                 |  1 +
+ device-common.mk                     |  1 +
+ manifest.xml                         |  2 +-
+ rootdir/etc/init.universal5433.rc    | 12 ------------
+ rootdir/etc/ueventd.universal5433.rc |  2 +-
+ sepolicy-los20/vendor/file_contexts  | 11 -----------
+ 6 files changed, 4 insertions(+), 25 deletions(-)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index af22cf1..2b07923 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -73,6 +73,7 @@ TARGET_CUSTOM_DTBTOOL := dtbhtoolExynos
+ BOARD_CUSTOM_BOOTIMG := true
+ BOARD_CUSTOM_BOOTIMG_MK := hardware/samsung/mkbootimg.mk
+ TARGET_KERNEL_SOURCE := kernel/samsung/universal5433
++TARGET_KERNEL_CLANG_COMPILE := false
+ KERNEL_TOOLCHAIN_PREFIX := arm-linux-androideabi-
+ BOARD_KERNEL_IMAGE_NAME := zImage
+ TARGET_LINUX_KERNEL_VERSION := 3.10
+diff --git a/device-common.mk b/device-common.mk
+index 6ca8947..aede5cf 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -76,6 +76,7 @@ PRODUCT_COPY_FILES += \
+ # Camera
+ PRODUCT_PACKAGES += \
+     android.hardware.camera.provider@2.4-impl-legacy \
++    android.hardware.camera.provider@2.4-service \
+     camera.device@1.0-impl-legacy \
+     camera.universal5433
+ 
+diff --git a/manifest.xml b/manifest.xml
+index 39eb8db..aa1a4c3 100644
+--- a/manifest.xml
++++ b/manifest.xml
+@@ -30,7 +30,7 @@
+     </hal>
+     <hal format="hidl">
+         <name>android.hardware.camera.provider</name>
+-        <transport arch="32">passthrough</transport>
++        <transport>hwbinder</transport>
+         <version>2.4</version>
+         <interface>
+             <name>ICameraProvider</name>
+diff --git a/rootdir/etc/init.universal5433.rc b/rootdir/etc/init.universal5433.rc
+index ac8769e..cd1401f 100644
+--- a/rootdir/etc/init.universal5433.rc
++++ b/rootdir/etc/init.universal5433.rc
+@@ -785,10 +785,6 @@ on charger
+     write /sys/devices/system/cpu/cpu2/cpufreq/scaling_governor powersave
+     write /sys/devices/system/cpu/cpu3/cpufreq/scaling_governor powersave
+ 
+-service cameraserver /system/bin/cameraserver
+-    class main
+-    user cameraserver
+-    group media_rw audio camera drmrpc inet shell sdcard_r system
+ 
+ on shutdown
+     # Fix permissions then store the current batt_capacity_max value in the EFS partition
+@@ -817,10 +813,6 @@ service vcsFPService /vendor/bin/vcsFPService
+ on property:sys.mobicoredaemon.enable=true
+     write /proc/iccc_ready 1
+ 
+-service fingerprintd /system/bin/fingerprintd
+-    class late_start
+-    user system
+-    group input
+ 
+ # GPS
+ service gpsd /vendor/bin/gpsd -c /vendor/etc/gps.xml
+@@ -847,8 +839,4 @@ service argos-daemon /vendor/bin/argosd
+     user system
+     group system radio
+ 
+-service loggy /system/bin/sh /system/vendor/etc/init/hw/loggy.sh
+-    class main
+-    user root
+-    oneshot
+ 
+diff --git a/rootdir/etc/ueventd.universal5433.rc b/rootdir/etc/ueventd.universal5433.rc
+index 0b70153..52f16ce 100644
+--- a/rootdir/etc/ueventd.universal5433.rc
++++ b/rootdir/etc/ueventd.universal5433.rc
+@@ -8,7 +8,7 @@
+ /dev/video1               0660   system     camera
+ /dev/video2               0660   system     camera
+ /dev/video3               0660   system     camera
+-/dev/video20              0660   system     system
++/dev/video20              0660   system     camera
+ # media0 is used for GSC, DECON, etc
+ /dev/media0               0660   system     camera
+ # media1 is used for DECON Ext WB
+diff --git a/sepolicy-los20/vendor/file_contexts b/sepolicy-los20/vendor/file_contexts
+index f7865eb..9d9a787 100644
+--- a/sepolicy-los20/vendor/file_contexts
++++ b/sepolicy-los20/vendor/file_contexts
+@@ -32,31 +32,20 @@
+ /dev/media[0-3]*             u:object_r:video_device:s0
+ /dev/ttySAC0                 u:object_r:bt_device:s0
+ /dev/ttySAC3                 u:object_r:bt_device:s0
+-/dev/ttyBCM[0-9]*            u:object_r:bbd_device:s0
+ /dev/umts.*                  u:object_r:vendor_radio_device:s0
+ /dev/mipi-lli                u:object_r:vendor_radio_device:s0
+ /dev/ehci_power              u:object_r:vendor_radio_device:s0
+ /dev/validity(/.*)?          u:object_r:fp_sensor_device:s0
+ /dev/vfsspi                  u:object_r:fp_sensor_device:s0
+-/dev/ssp_sensorhub           u:object_r:ssp_device:s0
+-/dev/batch_io                u:object_r:io_device:s0
+ /dev/block/platform/15540000\.dwmmc0/by-name/HIDDEN   u:object_r:system_block_device:s0
+ /dev/block/platform/15540000\.dwmmc0/by-name/OTA      u:object_r:misc_block_device:s0
+ /dev/block/platform/15540000\.dwmmc0/by-name/SYSTEM   u:object_r:system_block_device:s0
+ 
+ ### EFS (mounted at /efs on this device)
+ /efs(/.*)?                   u:object_r:efs_file:s0
+-/efs/Battery(/.*)?           u:object_r:battery_efs_file:s0
+-/efs/bluetooth(/.*)?         u:object_r:bluetooth_efs_file:s0
+-/efs/cpk(/.*)?               u:object_r:cpk_efs_file:s0
+-/efs/imei(/.*)?              u:object_r:imei_efs_file:s0
+-/efs/nv_data\.bin(.*)        u:object_r:bin_nv_data_efs_file:s0
+ /efs/\.nv_core\.bak(.*)      u:object_r:bin_nv_data_efs_file:s0
+-/efs/prov(/.*)?              u:object_r:prov_efs_file:s0
+-/efs/prov_data(/.*)?         u:object_r:prov_efs_file:s0
+ /efs/FactoryApp(/.*)?        u:object_r:app_efs_file:s0
+ /efs/sec_efs(/.*)?           u:object_r:sec_efs_file:s0
+-/efs/wifi(/.*)?              u:object_r:wifi_efs_file:s0
+ 
+ ### Data
+ /data/validity(/.*)?         u:object_r:biometrics_vendor_data_file:s0
+-- 
+2.47.3
+

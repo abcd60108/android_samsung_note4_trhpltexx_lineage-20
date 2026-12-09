@@ -1,0 +1,25 @@
+From 192c89be464ac74fc77cbdd8c283f6c891b2ca40 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 10:49:30 +0800
+Subject: [PATCH] libfimg4x: silence -Wunreachable-code-loop-increment (clang
+ 14)
+
+---
+ libfimg4x/Android.mk | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/libfimg4x/Android.mk b/libfimg4x/Android.mk
+index f736cbc..fce7980 100644
+--- a/libfimg4x/Android.mk
++++ b/libfimg4x/Android.mk
+@@ -41,6 +41,7 @@ LOCAL_VENDOR_MODULE := true
+ LOCAL_PRELINK_MODULE := false
+ 
+ include $(TOP)/hardware/samsung_slsi/exynos/BoardConfigCFlags.mk
++LOCAL_CFLAGS += -Wno-unreachable-code-loop-increment
+ include $(BUILD_SHARED_LIBRARY)
+ 
+ endif
+-- 
+2.47.3
+

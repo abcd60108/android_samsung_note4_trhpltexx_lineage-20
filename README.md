@@ -1,0 +1,87 @@
+# Samsung Galaxy Note 4 SM-N910U (trhpltexx) – 非官方 LineageOS 20 (Android 13)
+
+> ⚠️ **這是測試版，還沒有在實機上開機測試過，不保證穩定。**
+> 刷機有風險，請先完整備份（**一定要包含 EFS**）。
+
+> 🛑 **只適用 SM-N910U。請勿刷在 N910C（或其他 N910 機型）上，會把通訊弄壞。**
+> 安裝程式會檢查兩件事：
+> 1. 裝置代號必須是 `trhpltexx` 或 `trhplte`（已拿掉 `treltexx` / `trelte`）。
+> 2. 三星 bootloader 字串必須以 `N910U` 開頭（依序檢查 `ro.bootloader`、`ro.boot.bootloader`、核心命令列的 `androidboot.bootloader=`、`/efs/imei/mps_code*`）。
+>    如果確認是其他機型（例如 N910C），安裝會中止並顯示「This build is for SM-N910U (trhpltexx) only」。
+
+## 這是什麼
+- 目標機型：Samsung Galaxy Note 4 **SM-N910U**（Exynos 5433 / universal5433，3GB RAM，代號 `trhpltexx`）。
+- 系統：LineageOS 20.0 = Android 13（TQ3A.230901.001），userdebug，ARM **32 位元**，test-keys 簽章。
+- 核心：Linux 3.10.27，以 ananjaser1211 的 18.1 核心為底，加上通用的 eBPF 回溯移植（apq8084 `bpf` 分支）。
+
+## 下載
+請到 [Releases](../../releases) 下載 `v20.0-20261209-trhpltexx`（pre-release）：
+
+| 檔案 | 說明 |
+|---|---|
+| `lineage-20.0-20261209-UNOFFICIAL-trhpltexx-enforcing.zip` | **主要版本**，SELinux **強制模式 (enforcing)** |
+| `lineage-20.0-20261209-UNOFFICIAL-trhpltexx-permissive.zip` | **備用版本**，SELinux **寬鬆模式 (permissive)**。主要版本開不了機或功能異常時用 |
+| `boot-enforcing.img` / `boot-permissive.img` | 對應的 boot 映像 |
+| `SHA256SUMS` | 校驗碼 |
+
+兩個 zip 的差別只有 boot.img 的 SELinux 設定，其他內容相同；兩個都有上面的 N910U 檢查。
+
+校驗（下載後用 `sha256sum 檔名` 比對）：
+```
+d702239570932413815701971e902aed4dc06b4149e040c046958dace158ff23  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-enforcing.zip
+99759627abb49c1f668c0e8126fa04d9a47d8189c210c7d48226b99ebdb91266  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-permissive.zip
+45ac5bcbe96e7c2eedccdf84d7ad2c3e436a0c685c3d1b39a0c68764d7c0d7bf  boot-enforcing.img
+e12c68346afe1cd461d14284a385de010ac7fa7c165e2f9a3d1d12c6751d766a  boot-permissive.img
+```
+
+## 來源與致謝
+- 裝置樹、核心、vendor blob：**ananjaser1211 / universal5433** 組織的 **lineage-18.1** 分支（device trelte-common、trhpltexx、kernel universal5433、proprietary vendor、hardware samsung_slsi）。
+- 系統：**官方 LineageOS lineage-20.0**，由本專案自行升級移植。
+- SELinux：LineageOS `device/samsung_slsi/sepolicy`（lineage-20，mobicore）加上本專案的裝置政策。
+- eBPF 回溯移植：apq8084/android_kernel_samsung_apq8084 的 `bpf` 分支（Nicholas Magill、Yaroslav Zviezda 及上游作者）。
+- **沒有使用** Lucaa1、salih4187、meronmert1 的 LOS20 / 19.1 樹或它們的 commit。
+- N910U 通訊元件使用 ananjaser 樹裡的 N910U RIL（`cbd -t xmm72xx_lli`、`libsec-ril.so`）。
+
+## 功能狀態（尚未實機驗證）
+**預期可用：** 開機、螢幕、觸控。
+**風險較高、需要實測：** 通話 / 行動數據（RIL、cbd）、Wi‑Fi（改用 AOSP Wi‑Fi HAL）、相機（camera provider 改成獨立程序）、藍牙、GPS、感應器。
+**關機後耗電：** 在程式碼裡找不到明確原因（數據機關機流程 `modem_shutdown()` 和 `sec_power_off` 看起來正常），需要實機測量。已移除開機會一直寫紀錄的 `loggy` 服務。
+
+## 優化（只保留低風險項目，沒有超頻或降壓）
+| 項目 | 內容 | 還原方法 |
+|---|---|---|
+| lmkd | `ro.lmk.use_minfree_levels=true`、`ro.lmk.kill_heaviest_task=true` | 刪除 `trelte-common/system.prop` 裡「LOS20 n910u port optimizations」區塊 |
+| zram | 1 GB（`zramsize=1073741824`） | 把 `rootdir/etc/fstab.universal5433` 改回 `zramsize=75%` |
+| dexpreopt | system_server 用 speed-profile；SystemUI / Settings / 桌面用 speed | 移除 `device-common.mk` 裡的 `PRODUCT_SYSTEM_SERVER_COMPILER_FILTER`、`PRODUCT_DEXPREOPT_SPEED_APPS`、`PRODUCT_ALWAYS_PREOPT_EXTRACTED_APK` |
+| 紀錄 | `ro.logd.size=262144`；移除 `loggy` 服務 | 還原 logd 大小；把 `loggy` 服務加回 `init.universal5433.rc` |
+| dex2oat | 4 個執行緒 | 刪除對應屬性 |
+
+## 刷機步驟
+1. 電量充到 60% 以上。
+2. 建議使用 **trhpltexx 的 TWRP**（例如 ananjaser 的 TWRP 3.7.0_9 trhpltexx）。
+3. 在 TWRP 備份 **EFS**（有 modem 選項的話也一起備份），並備份目前的系統；把備份複製到電腦。
+4. 確認下載檔案的 sha256。
+5. 清除 Data、Cache、Dalvik、System（**一定要乾淨刷**：從 19.1 升級到 20，而且 Android 13 已移除全碟加密）。
+6. 刷 **enforcing** 版本。需要 Google 服務的話，接著刷 **Android 13、ARM 32 位元**的 GApps（例如 MindTheGapps 13.0 arm），然後重開機。
+7. 如果一直卡在開機畫面，或 enforcing 下通訊 / Wi‑Fi 異常：改刷 **permissive** 備用版。如果開得了機但某個功能壞掉，也可以用 `adb root && adb shell setenforce 0` 暫時切成寬鬆模式。
+8. 要回到舊系統：還原之前的備份。
+
+## 這個 repo 的內容
+- `docs/`：移植筆記、SELinux 說明、SHA256SUMS
+- `patches/`：各原始碼樹在 `los20-n910u` 分支上的修改（`git format-patch`）；核心的 494 個 eBPF 回溯移植只附清單
+- `manifest/`：使用的 local manifest
+- `scripts/`：編譯與整理腳本
+
+---
+
+## English summary
+Unofficial LineageOS 20 (Android 13) for the Samsung Galaxy Note 4 **SM-N910U (trhpltexx)**, userdebug, ARM 32-bit.
+**NOT boot-tested.** **N910U only — do not flash on an N910C**, which would break the modem.
+
+The installer checks the device name (`trhpltexx` or `trhplte`) and the Samsung bootloader string, which must start with `N910U`.
+It reads the bootloader string from `ro.bootloader`, `ro.boot.bootloader`, `androidboot.bootloader=` in `/proc/cmdline`, and `/efs/imei/mps_code*`.
+If it positively identifies another N910 model it aborts with "This build is for SM-N910U (trhpltexx) only".
+If no model string can be read at all, the bootloader check is skipped and only the device-name check applies.
+
+Based on ananjaser1211/universal5433 lineage-18.1 trees plus official LineageOS lineage-20.0; no Lucaa1/salih4187/meronmert1 trees.
+Two zips: enforcing (main) and permissive (fallback). Recommended recovery: trhpltexx TWRP. Back up EFS first and do a clean flash.

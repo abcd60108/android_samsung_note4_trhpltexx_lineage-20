@@ -1,0 +1,102 @@
+From 8a8a50ddd96e86de5e488e3a9503086a450dffa3 Mon Sep 17 00:00:00 2001
+From: Yaroslav Zviezda <acroreiser@gmail.com>
+Date: Sun, 16 Jun 2024 19:08:58 +0300
+Subject: [PATCH 1/2] utsname: allow to report arbitrary kernel version to
+ userspace
+
+(cherry picked from commit 7bea2126bb0b4f12f71393606302ea1580d2929d)
+---
+ include/linux/utsname.h | 27 +++++++++++++++++++++++++++
+ init/Kconfig            | 35 +++++++++++++++++++++++++++++++++--
+ 2 files changed, 60 insertions(+), 2 deletions(-)
+
+diff --git a/include/linux/utsname.h b/include/linux/utsname.h
+index 239e27733d6..bc90cb9d845 100644
+--- a/include/linux/utsname.h
++++ b/include/linux/utsname.h
+@@ -68,9 +68,36 @@ static inline void uts_proc_notify(enum uts_proc proc)
+ }
+ #endif
+ 
++#ifdef CONFIG_ANDROID_TREBLE_SPOOF_KERNEL_VERSION
++static struct new_utsname utsname_spoofed;
++#endif
+ static inline struct new_utsname *utsname(void)
+ {
++#ifdef CONFIG_ANDROID_TREBLE_SPOOF_KERNEL_VERSION
++#ifdef CONFIG_ANDROID_TREBLE_BYPASS_KERNEL_VERSION_CHECKS
++	if (!strcmp(current->comm, "system_server") ||
++            !strcmp(current->comm, "zygote") ||
++	    !strcmp(current->comm, "bpfloader") ||
++            !strcmp(current->comm, "perfetto") ||
++            !strcmp(current->comm, "init"))
++	{
++#endif
++		char fake_release_prepended[64];
++
++		strcpy(fake_release_prepended, CONFIG_ANDROID_TREBLE_SPOOF_KERNEL_VERSION_PREFIX);
++	        strcat(fake_release_prepended, "-");
++		strcat(fake_release_prepended, current->nsproxy->uts_ns->name.release);
++		utsname_spoofed = current->nsproxy->uts_ns->name;
++		strcpy(utsname_spoofed.release, fake_release_prepended);
++
++		return &utsname_spoofed;
++#ifdef CONFIG_ANDROID_TREBLE_BYPASS_KERNEL_VERSION_CHECKS
++	} else
++                return &current->nsproxy->uts_ns->name;
++#endif
++#else
+ 	return &current->nsproxy->uts_ns->name;
++#endif
+ }
+ 
+ static inline struct new_utsname *init_utsname(void)
+diff --git a/init/Kconfig b/init/Kconfig
+index 3d28bf593cf..af0272d0424 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -1161,8 +1161,39 @@ config SCHED_AUTOGROUP
+ 	  desktop applications.  Task group autogeneration is currently based
+ 	  upon task session.
+ 
+-config MM_OWNER
+-	bool
++if ANDROID
++menu "Android tuning and workarounds"
++
++config ANDROID_TREBLE_SPOOF_KERNEL_VERSION
++	bool "TREBLE/BPF: report arbitrary kernel version to userspace"
++	default n
++	help
++		TREBLE: Workaround for system crash due to kernel version older than 3.17.
++
++		Android ART requires Linux 3.17 to use memfd_create() syscall and
++		fails if the kernel is too old. We already have backported memfd_create()
++		so we can mimic to 3.17+ kernel and properly run GSIs.
++
++		BPF: Since Android 12 iptables has been replaced by eBPF programs
++                which require eBPF features backported only to Linux 4.9.
++                Since we have eBPF backport in our 3.10 kernel, we can pretend to be
++                4.9.y for userspace to load bpf progs and successfully boot OS.
++
++config ANDROID_TREBLE_BYPASS_KERNEL_VERSION_CHECKS
++        bool "Report custom kernel version only when needed"
++	depends on ANDROID_TREBLE_SPOOF_KERNEL_VERSION
++        default n
++        help
++                Spoof kernel version only for system_server, bpfloader and perfetto.
++                User will see a real kernel version in /proc/version and Settings->About phone.
++
++config ANDROID_TREBLE_SPOOF_KERNEL_VERSION_PREFIX
++        string "Kernel version to prepend to real one"
++        depends on ANDROID_TREBLE_SPOOF_KERNEL_VERSION
++        default "3.17"
++
++endmenu
++endif # ANDROID
+ 
+ config SYSFS_DEPRECATED
+ 	bool "Enable deprecated sysfs features to support old userspace tools"
+-- 
+2.47.3
+

@@ -1,0 +1,25 @@
+From b263ca6f1361d6f47cb744f4964fc80e60ce562b Mon Sep 17 00:00:00 2001
+From: note4-port <note4-port@localhost>
+Date: Wed, 9 Dec 2026 11:06:00 +0800
+Subject: [PATCH] camera: device@1.0-legacy: include fcntl.h
+
+Change-Id: I7159057dcc39ed12d92a0fb422d718c660226a92
+---
+ camera/device/1.0-legacy/CameraDevice.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/camera/device/1.0-legacy/CameraDevice.cpp b/camera/device/1.0-legacy/CameraDevice.cpp
+index f324e45..dc13e36 100644
+--- a/camera/device/1.0-legacy/CameraDevice.cpp
++++ b/camera/device/1.0-legacy/CameraDevice.cpp
+@@ -20,6 +20,7 @@
+ #include <hidlmemory/mapping.h>
+ #include <log/log.h>
+ #include <utils/Trace.h>
++#include <fcntl.h>
+ 
+ #include <media/hardware/HardwareAPI.h> // For VideoNativeHandleMetadata
+ #include "CameraDevice_1_0.h"
+-- 
+2.47.3
+

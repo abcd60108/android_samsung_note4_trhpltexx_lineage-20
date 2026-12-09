@@ -1,0 +1,26 @@
+From ade48727341e73a560ce919684ae0369e0d2c1d8 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 10:04:42 +0800
+Subject: [PATCH 3/4] kbuild: pass HOSTLDFLAGS to single-file host programs
+ (needed for LOS20 lld host build)
+
+---
+ scripts/Makefile.host | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/scripts/Makefile.host b/scripts/Makefile.host
+index 1ac414fd503..8c3dc7b2ad3 100644
+--- a/scripts/Makefile.host
++++ b/scripts/Makefile.host
+@@ -112,7 +112,7 @@ hostcxx_flags  = -Wp,-MD,$(depfile) $(__hostcxx_flags)
+ # Create executable from a single .c file
+ # host-csingle -> Executable
+ quiet_cmd_host-csingle 	= HOSTCC  $@
+-      cmd_host-csingle	= $(HOSTCC) $(hostc_flags) -o $@ $< \
++      cmd_host-csingle	= $(HOSTCC) $(hostc_flags) $(HOSTLDFLAGS) -o $@ $< \
+ 	  	$(HOST_LOADLIBES) $(HOSTLOADLIBES_$(@F))
+ $(host-csingle): $(obj)/%: $(src)/%.c FORCE
+ 	$(call if_changed_dep,host-csingle)
+-- 
+2.47.3
+

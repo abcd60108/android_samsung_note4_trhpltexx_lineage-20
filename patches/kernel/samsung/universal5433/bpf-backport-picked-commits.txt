@@ -1,0 +1,494 @@
+fba1162c323 Paul E. McKenney | rcu: Make list_splice_init_rcu() account for RCU readers
+663f0bc6c32 Eric Dumazet | net: introduce SO_MAX_PACING_RATE
+20b458e8f8b Eric Paris | syscall_get_arch: remove useless function arguments
+5bb1a75739d Daniel Borkmann | arm: bpf_jit: can call module_free() from any context
+7e575661087 Daniel Borkmann | net: filter: add jited flag to indicate jit compiled filters
+11c9cd2b522 Daniel Borkmann | net: filter: keep original BPF program around
+298e44e6d22 Daniel Borkmann | net: filter: move filter accounting to filter core
+ce25ca4005e Daniel Borkmann | net: ptp: use sk_unattached_filter_create() for BPF
+2fee56b2010 Daniel Borkmann | net: ptp: do not reimplement PTP/BPF classifier
+3619e90abcc Daniel Borkmann | net: ppp: use sk_unattached_filter api
+f6ccbc374ee Daniel Borkmann | net: isdn: use sk_unattached_filter api
+4a385c5752a Alexei Starovoitov | net: filter: rework/optimize internal BPF interpreter's instruction set
+151b15f2c07 Daniel Borkmann | seccomp: fix populating a0-a5 syscall args in 32-bit x86 BPF
+45fdc7c2fbe Daniel Borkmann | net: filter: be more defensive on div/mod by X==0
+c3d72e2457c Mathias Krause | filter: prevent nla extensions to peek beyond the end of the message
+bb6c899ad8a Daniel Borkmann | net: filter: seccomp: fix wrong decoding of BPF_S_ANC_SECCOMP_LD_W
+483c137764f Chema Gonzalez | filter: added BPF random opcode
+25891a85e5b Alexei Starovoitov | net: filter: initialize A and X registers
+1d316b7e011 Daniel Borkmann | net: filter: simplify label names from jump-table
+0ea04275d02 Daniel Borkmann | net: filter: make register naming more comprehensible
+7fb8f6c9c11 Daniel Borkmann | net: filter: misc/various cleanups
+e71654c28dc Alexei Starovoitov | net: filter: make BPF conversion more readable
+ff809b2e2ab David S. Miller | net: filter: Fix redefinition warnings on x86-64.
+c2569d2a003 Alexei Starovoitov | net: filter: x86: internal BPF JIT
+57df49e5048 Alexei Starovoitov | seccomp: JIT compile seccomp filter
+0d5cc7a2948 Alexei Starovoitov | net: filter: cleanup invocation of internal BPF
+6d4739b2baa Daniel Borkmann | net: filter: remove DL macro
+a0a45f989a8 Daniel Borkmann | net: sched: cls_bpf: add BPF-based classifier
+b9e74256b83 Yang Yingliang | net_sched: cls_bpf: use tabs to do indent
+1ffa584cfd7 Daniel Borkmann | net: ptp: move PTP classifier in its own file
+f2cf1fbe40b Mathias Krause | net: ptp: mark filter as __initdata
+ea0a6402b5c Daniel Borkmann | net: filter: let unattached filters use sock_fprog_kern
+c5bb01da033 Daniel Borkmann | net: filter: get rid of BPF_S_* enum
+cc03c32f9d4 Daniel Borkmann | net: filter: improve filter block macros
+ce09cbcd3aa Leon Yu | net: filter: fix possible memory leak in __sk_prepare_filter()
+e0efc0b71f4 Alexei Starovoitov | net: filter: fix SKF_AD_PKTTYPE extension on big-endian
+d72759f2838 Alexei Starovoitov | net: filter: cleanup A/X name usage
+aa59900a513 Alexei Starovoitov | net: filter: fix warning on 32-bit arch
+082803230b1 Kees Cook | net: filter: fix upper BPF instruction limit
+de8018a6013 Tobias Klauser | trivial: net: filter: Fix typo in comment
+6a69444b197 Tobias Klauser | net: filter: Use kcalloc/kmalloc_array to allocate arrays
+b06e39fa4be Zi Shen Lim | net: filter: move load_pointer() into filter.h
+f22c093d88f Eric Dumazet | net: filter: sk_chk_filter() no longer mangles filter
+3c502606745 Alexei Starovoitov | net: filter: split filter.c into two files
+8c7390c5861 Alexei Starovoitov | net: filter: rename 'struct sock_filter_int' into 'struct bpf_insn'
+2c9e962705c Alexei Starovoitov | net: filter: simplify socket charging
+2806c9ab651 Alexei Starovoitov | net: filter: rename sk_filter_proglen -> bpf_classic_proglen
+cde85d12c7b Alexei Starovoitov | net: filter: rename sk_chk_filter() -> bpf_check_classic()
+145c709f1dc Alexei Starovoitov | net: filter: rename sk_convert_filter() -> bpf_convert_filter()
+12b845d499a Alexei Starovoitov | net: filter: split 'struct sk_filter' into socket and bpf parts
+12b4ecc3605 Daniel Borkmann | net: bpf: make eBPF interpreter images read-only
+636a61e1322 Alexei Starovoitov | net: filter: add "load 64-bit immediate" eBPF instruction
+d1a41b3dedb Alexei Starovoitov | net: filter: split filter.h and expose eBPF to user space
+9c590834b41 Daniel Borkmann | net: bpf: consolidate JIT binary allocator
+49b4aebae67 Daniel Borkmann | net: bpf: arm: address randomize and write protect JIT code
+a5b9c977cb6 Daniel Borkmann | net: bpf: be friendly to kmemcheck
+8a6bfce0137 Daniel Borkmann | net: bpf: only build bpf_jit_binary_{alloc, free}() when jit selected
+7957e392282 Daniel Borkmann | net: bpf: arm: make hole-faulting more robust
+64a7f93699e Alexei Starovoitov | bpf: introduce BPF syscall and maps
+156a8a3ec55 Alexei Starovoitov | bpf: add lookup/update/delete/iterate methods to BPF maps
+b823af5c01e Alexei Starovoitov | bpf: expand BPF syscall with program load/unload
+fe2eae95c05 Alexei Starovoitov | bpf: handle pseudo BPF_CALL insn
+41fb0306705 Alexei Starovoitov | bpf: verifier (add docs)
+0935724befb Russell King | ARM: enable bpf syscall
+462ec2f6ad8 Alexei Starovoitov | bpf: verifier (add ability to receive verification log)
+b6130cbb6ff Alexei Starovoitov | bpf: handle pseudo BPF_LD_IMM64 insn
+1e493bb6e53 Alexei Starovoitov | bpf: verifier (add branch/goto checks)
+aa09dec48a5 Alexei Starovoitov | bpf: verifier (add verifier core)
+9aba5a9c5e6 Alexei Starovoitov | bpf: add search pruning optimization to verifier
+d123053f29a Alexei Starovoitov | net: bpf: fix bpf syscall dependence on anon_inodes
+643e0d40c58 Li RongQing | net: filter: fix the comments
+b073159199a Alexei Starovoitov | net: filter: move common defines into bpf_common.h
+59492389fb9 Alexei Starovoitov | bpf: fix bug in eBPF verifier
+99ace3702f9 Alexei Starovoitov | bpf: split eBPF out of NET
+ef595fefa16 Hannes Frederic Sowa | net: filter: constify detection of pkt_type_offset
+66abbe78a6a Sasha Levin | net: bpf: correctly handle errors in sk_attach_filter()
+58a87229ad8 Alexei Starovoitov | bpf: reduce verifier memory consumption
+fe1c45e9ef0 Alexei Starovoitov | bpf: add 'flags' attribute to BPF_MAP_UPDATE_ELEM command
+b33dbee6cf6 Alexei Starovoitov | bpf: add hashtable type of eBPF maps
+0cf61a62e0b Alexei Starovoitov | bpf: add array type of eBPF maps
+a1dbc220f61 Alexei Starovoitov | bpf: fix BPF_MAP_LOOKUP_ELEM command return code
+aebc24c17eb Alexei Starovoitov | bpf: allow eBPF programs to use maps
+f0492db48c8 Alexei Starovoitov | bpf: fix arraymap NULL deref and missing overflow and zero size checks
+278085aca10 Alexei Starovoitov | bpf: verifier: add checks for BPF_ABS | BPF_IND instructions
+72608fe5588 Alexei Starovoitov | net: sock: allow eBPF programs to be attached to sockets
+3a7e88efe69 Alexei Starovoitov | net: sock: fix access via invalid file descriptor
+653f1313793 Daniel Borkmann | net: cls_bpf: fix auto generation of per list handles
+b2228cb4048 Jiri Pirko | tc: add BPF based action
+f3e59085732 Daniel Borkmann | net: act_bpf: fix size mismatch on filter preparation
+3863212493d Alexei Starovoitov | bpf: rcu lock must not be held when calling copy_to_user()
+bd51647dbba Daniel Borkmann | ebpf: constify various function pointer structs
+20914524de7 Daniel Borkmann | ebpf: export BPF_PSEUDO_MAP_FD to uapi
+4c1bd3c138c Daniel Borkmann | ebpf: make internal bpf API independent of CONFIG_BPF_SYSCALL ifdefs
+2a1d9d697b8 Daniel Borkmann | ebpf: remove CONFIG_BPF_SYSCALL ifdefs in socket filter code
+edcd975708c Daniel Borkmann | ebpf: add sched_cls_type and map it to sk_filter's verifier ops
+ab0fcd77fad Daniel Borkmann | ebpf: move read-only fields to bpf_prog and shrink bpf_prog_aux
+9fbd5e5073e John Fastabend | net: sched: rcu'ify cls_bpf
+8ece88446b7 WANG Cong | net_sched: fix suspicious RCU usage in cls_bpf_classify()
+fd1374ea824 Jiri Pirko | net_sched: cls_bpf: remove unnecessary iteration and use passed arg
+e7ff16ce368 Jiri Pirko | net_sched: cls_bpf: remove faulty use of list_for_each_entry_rcu
+e8e1fc03122 Jiri Pirko | tc: cls_bpf: rename bpf_len to bpf_num_ops
+76442dd5346 Daniel Borkmann | net: cls_bpf: fix size mismatch on filter preparation
+17ae8416565 Daniel Borkmann | cls_bpf: add initial eBPF support for programmable classifiers
+8e701e8fffc Daniel Borkmann | cls_bpf: do eBPF invocation under non-bh RCU lock variant for maps
+264a83925d8 Daniel Borkmann | ebpf: bpf_map_*: fix linker error on avr32 and openrisc arch
+f54990b6665 Daniel Borkmann | ebpf: verifier: check that call reg with ARG_ANYTHING is initialized
+f50e1f86bb7 Takashi Iwai | net: ppp: Don't call bpf_prog_create() in ppp_lock
+ac0d1297c1a Daniel Borkmann | filter: refactor common filter attach code into __sk_attach_prog
+fb715d472d6 Daniel Borkmann | ebpf: move CONFIG_BPF_SYSCALL-only function declarations
+85a6dc79975 Daniel Borkmann | ebpf: add prandom helper for packet sampling
+797fa4476ef Daniel Borkmann | ebpf: add helper for obtaining current processor id
+c0bb3386d10 Alexei Starovoitov | bpf: allow extended BPF programs access skb fields
+cc49c96aa05 Alexei Starovoitov | bpf: allow BPF programs access 'protocol' and 'vlan_tci' fields
+c23e2d192ae Daniel Borkmann | act_bpf: allow non-default TC_ACT opcodes as BPF exec outcome
+926f698c9e0 Daniel Borkmann | ebpf, filter: do not convert skb->protocol to host endianess during runtime
+a4f7f85effe Daniel Borkmann | ebpf: add sched_act_type and map it to sk_filter's verifier ops
+d3a5d85aff5 Daniel Borkmann | act_bpf: add initial eBPF support for actions
+3be82a8b94b Alexei Starovoitov | tc: bpf: generalize pedit action
+589d4c89e3b Alexei Starovoitov | tracing: Add kprobe flag
+ede70c5900d Alexei Starovoitov | tracing, perf: Implement BPF programs attached to kprobes
+e8e04d65998 Alexei Starovoitov | tracing: Allow BPF programs to call bpf_ktime_get_ns()
+c3494d5a8ce Alexei Starovoitov | tracing: Allow BPF programs to call bpf_trace_printk()
+df91a28bcef Ingo Molnar | bpf: Fix the build on BPF_SYSCALL=y && !CONFIG_TRACING kernels, make it more configurable
+0bca358b860 Daniel Borkmann | ebpf: add skb->priority to offset map for usage in {cls, act}_bpf
+56d2bcf7250 Alexei Starovoitov | tc: bpf: add checksum helpers
+782018d0930 Alexei Starovoitov | bpf: fix verifier memory corruption
+d2f386fffe0 Alexei Starovoitov | bpf: fix bpf helpers to use skb->mac_header relative offsets
+f67950b300f Alexei Starovoitov | bpf: fix two bugs in verification logic when accessing 'ctx' pointer
+fca887ba304 Alexei Starovoitov | bpf: fix 64-bit divide
+d5f2b2cb27b Nicolas Schichan | net: filter: add a callback to allow classic post-verifier transformations
+c537e7b2353 Mike Snitzer | math64: New separate div64_u64_rem helper
+1d8f45d0d6e Daniel Borkmann | net: filter: add __GFP_NOWARN flag for larger kmem allocs
+bdc399a0cbb Nicolas Schichan | seccomp: simplify seccomp_prepare_filter and reuse bpf_prepare_filter
+2f240b154a9 Daniel Borkmann | seccomp, filter: add and use bpf_prog_create_from_user from seccomp
+35c01a05c27 Nicolas Schichan | ARM: net fix emit_udiv() for BPF_ALU | BPF_DIV | BPF_K intruction.
+75780a0eebc Nicolas Schichan | ARM: net: delegate filter to kernel interpreter when imm_offset() return value can't fit into 12bits.
+f5732322fb0 Alexei Starovoitov | bpf: allow bpf programs to tail-call other bpf programs
+efa67fa8bcc Alexei Starovoitov | perf: Fix race in BPF program unregister
+6393a7f1405 Alexei Starovoitov | bpf: allow BPF programs access skb->skb_iif and skb->dev->ifindex fields
+7daf89766d3 Alexei Starovoitov | bpf: add missing rcu protection when releasing programs from prog_array
+4cb57f9c83f Daniel Borkmann | ebpf: allow bpf_ktime_get_ns_proto also for networking
+623ef8559fc Daniel Borkmann | ebpf: misc core cleanup
+7714b0299c5 Alexei Starovoitov | bpf: introduce bpf_clone_redirect() helper
+7910567b90a Alexei Starovoitov | bpf: fix build due to missing tc_verd
+bd6a7e571da Alexei Starovoitov | bpf: make programs see skb->data == L2 for ingress and egress
+78b8fd2640e Alexei Starovoitov | bpf: allow programs to write to certain skb fields
+303d8f0b250 Alexei Starovoitov | bpf: introduce current->pid, tgid, uid, gid, comm accessors
+bbdece0c90a Alexei Starovoitov | bpf: allow networking programs to use bpf_trace_printk() for debugging
+b16b1770cf2 Alexei Starovoitov | bpf: let kprobe programs use bpf_get_smp_processor_id() helper
+3356ba0dd2d Alexei Starovoitov | bpf: disallow bpf tc programs access current->pid,uid
+fc34d473199 Daniel Borkmann | ebpf: remove self-assignment in interpreter's tail call
+f4f1bbb3638 Alexei Starovoitov | tc: act_bpf: fix memory leak
+6e45b99395b Daniel Borkmann | ebpf: add helper to retrieve net_cls's classid cookie
+9873322e8d8 Jiri Pirko | net: move make_writable helper into common code
+17c7677de5d Daniel Borkmann | sched: cls_bpf: fix panic on filter replace
+60a376b9e77 Nicolas Schichan | ARM: net: handle negative offsets in BPF JIT.
+33e18b477b6 Nicolas Schichan | ARM: net: fix vlan access instructions in ARM JIT.
+b8f239a8e3d Alex Gartrell | ebpf: Allow dereferences of PTR_TO_STACK registers
+887292caea0 Nicolas Schichan | ARM: net: add support for BPF_ANC | SKF_AD_PKTTYPE in ARM JIT.
+aea420624f0 Nicolas Schichan | ARM: net: add support for BPF_ANC | SKF_AD_PAY_OFFSET in ARM JIT.
+5bfca251527 Nicolas Schichan | ARM: net: add support for BPF_ANC | SKF_AD_HATYPE in ARM JIT.
+815872a94e8 Daniel Borkmann | act_bpf: fix memory leaks when replacing bpf programs
+6144d5ee818 Daniel Borkmann | bpf: provide helper that indicates eBPF was migrated
+16e65822b24 Daniel Borkmann | bpf: also show process name/pid in bpf_jit_dump
+0fefebb4156 Daniel Borkmann | ebpf: add skb->hash to offset map for usage in {cls, act}_bpf or filters
+dab8b1bdd28 Daniel Borkmann | act_bpf: properly support late binding of bpf action to a classifier
+00babef6fe2 Wang Nan | tracing, perf: Implement BPF programs attached to uprobes
+7e70100426b Kaixu Xia | perf: add the necessary core perf APIs when accessing events counters in eBPF programs
+ed7c6aeb82a Wang Nan | bpf: Make the bpf_prog_array_map more generic
+b246c4a46e0 Kaixu Xia | bpf: Add new bpf map type to store the pointer to struct perf_event
+c9f59032a31 Kaixu Xia | bpf: Implement function bpf_perf_event_read() that get the selected hardware PMU conuter
+5bfdbcc5821 Wei-Chun Chao | bpf: fix bpf_perf_event_read() loop upper bound
+7f8172e1ffd Alexei Starovoitov | net_sched: act_bpf: remove unnecessary copy
+3db4755e8fc Alexei Starovoitov | bpf: add support for %s specifier to bpf_trace_printk()
+1bbb6c7c7cc Alexei Starovoitov | lib: move strncpy_from_unsafe() into mm/maccess.c
+a89f6edda12 Daniel Borkmann | sock, diag: fix panic in sock_diag_put_filterinfo
+80b4a0c76be Daniel Borkmann | ebpf: fix fd refcount leaks related to maps in bpf syscall
+d082ed4edd9 Alexei Starovoitov | bpf: fix out of bounds access in verifier log
+4564a6f5e7d Tycho Andersen | ebpf: emit correct src_reg for conditional jumps
+4212ed58912 Daniel Borkmann | cls_bpf: introduce integrated actions
+a1d4e06f080 Alexei Starovoitov | bpf: add bpf_redirect() helper
+93c7533624a Daniel Borkmann | sched, bpf: let stack handle !IFF_UP devs on bpf_clone_redirect
+53e5d947520 Daniel Borkmann | cls_bpf: also dump TCA_BPF_FLAGS
+965669fd09c Daniel Borkmann | cls_bpf: make binding to classid optional
+48c0887ce43 Daniel Borkmann | cls_bpf: further limit exec opcodes subset
+c3c5712085d Daniel Borkmann | ebpf: migrate bpf_prog's flags to bitfield
+e59d1580068 Daniel Borkmann | sched, bpf: add helper for retrieving routing realms
+39d30a38946 Daniel Borkmann | sched, bpf: make skb->priority writable
+80b0ce0535c Daniel Borkmann | bpf: fix panic in SO_GET_FILTER with native ebpf programs
+d04ecd31035 Nicolas Schichan | ARM: net: make BPF_LD | BPF_IND instruction trigger r_X initialisation to 0.
+5e8826f1225 Nicolas Schichan | ARM: net: support BPF_ALU | BPF_MOD instructions in the BPF JIT.
+b3ace999ff1 Daniel Borkmann | ebpf: include perf_event only where really needed
+94e39db3791 Alexei Starovoitov | bpf: clear sender_cpu before xmit
+db1efe8ebec Daniel Borkmann | bpf, skb_do_redirect: clear sender_cpu before xmit
+9ee72be7b03 Daniel Borkmann | random32: add prandom_seed_full_state helper
+efd4cbe00d9 Daniel Borkmann | bpf: split state from prandom_u32() and consolidate {c, e}BPF prngs
+fe405058b89 Alexei Starovoitov | bpf: fix cb access in socket filter programs
+863e1e42ce7 Alexei Starovoitov | bpf: enable non-root eBPF programs
+91c95a96f04 Alexei Starovoitov | bpf: charge user for creation of BPF maps and programs
+cc364c6026e Tom Herbert | bpf: Need to call bpf_prog_uncharge_memlock from bpf_prog_put
+ef92e28d65a Alexei Starovoitov | bpf: introduce bpf_perf_event_output() helper
+bb2f42fd3d2 Alexei Starovoitov | bpf: fix bpf_perf_event_read() helper
+bd7b17e7ced Alexei Starovoitov | bpf: make tracing helpers gpl only
+cb8f2c172ea Yang Shi | bpf: convert hashtab lock to raw lock
+fd3428f4042 Daniel Borkmann | bpf: abstract anon_inode_getfd invocations
+314d8a6e153 Daniel Borkmann | bpf: align and clean bpf_{map,prog}_get helpers
+1733781f24d Daniel Borkmann | bpf: consolidate bpf_prog_put{, _rcu} dismantle paths
+ee3d6aaea31 Daniel Borkmann | bpf: add support for persistent maps/progs
+221e579b812 Daniel Borkmann | bpf, verifier: annotate verbose printer with __printf
+80976fea900 Steven Rostedt | bpf_trace: Make dependent on PERF_EVENTS
+3164681c180 Daniel Borkmann | bpf, arm: start flushing icache range from header
+9d522c8890f Rabin Vincent | net: filter: make JITs zero A for SKF_AD_ALU_XOR_X
+ee1eb0219c2 Rabin Vincent | ARM: net: bpf: fix zero right shift
+4252a30974c Daniel Borkmann | bpf: add show_fdinfo handler for maps
+d3bf1e46660 Daniel Borkmann | bpf: fix clearing on persistent program array maps
+5f3558cb9a6 Daniel Borkmann | bpf, array: fix heap out-of-bounds access when updating elements
+dd15f90bc67 Alexei Starovoitov | bpf: fix allocation warnings in bpf maps and integer overflow
+82638963d6f Daniel Borkmann | bpf, inode: allow for rename and link ops
+f5b6633982e Daniel Borkmann | bpf: move clearing of A/X into classic to eBPF migration prologue
+17a56ffec6e tom.leiming@gmail.com | bpf: hash: use atomic count
+6241f02191c tom.leiming@gmail.com | bpf: hash: move select_bucket() out of htab's spinlock
+d1d3f203df5 tom.leiming@gmail.com | bpf: hash: use per-bucket spinlock
+3f982a72ffc Rabin Vincent | net: bpf: reject invalid shifts
+08eec52a52d Alexei Starovoitov | perf/bpf: Convert perf_event_array to use struct file
+0b34006e8e6 Alexei Starovoitov | bpf: introduce BPF_MAP_TYPE_PERCPU_HASH map
+dc71616abf9 Alexei Starovoitov | bpf: introduce BPF_MAP_TYPE_PERCPU_ARRAY map
+72e11dd6e64 Alexei Starovoitov | bpf: add lookup/update support for per-cpu hash and array maps
+a67cb4bb82b Daniel Borkmann | bpf: fix branch offset adjustment on backjumps after patching ctx expansion
+336591504a5 Sasha Levin | bpf: grab rcu read lock for bpf_percpu_hash_update
+b3ac8a4168c Al Viro | perpcu: fold pcpu_split_block() into the only caller
+0f970cd21f1 Al Viro | percpu: store offsets instead of lengths in ->map[]
+bb8e45cae15 Al Viro | percpu: speed alloc_pcpu_area() up
+0a02b7ea328 Viro | percpu: allocation size should be even
+e2bc3bdf126 Jianyu Zhan | percpu: renew the max_contig if we merge the head and previous block
+77340e8b73f Christoph Lameter | percpu: Use ALIGN macro instead of hand coding alignment calculation
+15da49f6a04 Tejun Heo | percpu: remove the usage of separate populated bitmap in percpu-vm
+622fc781054 Tejun Heo | percpu: remove @may_alloc from pcpu_get_pages()
+bca9a463cb0 Tejun Heo | percpu: move common parts out of pcpu_[de]populate_chunk()
+a9695500307 Tejun Heo | percpu: move region iterations out of pcpu_[de]populate_chunk()
+6a200085460 Tejun Heo | percpu: make percpu-km set chunk->populated bitmap properly
+24051c2d0ce Tejun Heo | percpu: restructure locking
+ac36720e5b8 Tejun Heo | percpu: make pcpu_alloc_area() capable of allocating only from populated areas
+d8640e47c8b Tejun Heo | percpu: indent the population block in pcpu_alloc()
+51eee47c717 Tejun Heo | percpu: implement [__]alloc_percpu_gfp()
+fcd001e829d Tejun Heo | percpu: make sure chunk->map array has available space
+16b3741c586 Tejun Heo | percpu: implmeent pcpu_nr_empty_pop_pages and chunk->nr_populated
+abbf7935b26 Tejun Heo | percpu: rename pcpu_reclaim_work to pcpu_balance_work
+d7a2587259b Tejun Heo | percpu: implement asynchronous chunk population
+830f45932d3 Tejun Heo | percpu: fix locking regression in the failure path of pcpu_alloc()
+1bd70a9f221 Daniel Borkmann | bpf: add bpf_skb_load_bytes helper
+d03b923689f Daniel Borkmann | bpf: fix misleading comment in bpf_convert_filter
+df882680015 Daniel Borkmann | tun, bpf: fix suspicious RCU usage in tun_{attach, detach}_filter
+14605349ed9 Daniel Borkmann | bpf: try harder on clones when writing into skb
+3311ae7d2ab Daniel Borkmann | bpf: reject wrong sized filters earlier
+3e4f78a82a7 Daniel Borkmann | bpf: add skb_postpush_rcsum and fix dev_forward_skb occasions
+d48a91a7d0e Daniel Borkmann | bpf: export helper function flags and reject invalid ones
+07405256dcb Alexei Starovoitov | bpf: introduce BPF_MAP_TYPE_STACK_TRACE
+145e56c361d Daniel Borkmann | bpf: add new arg_type that allows for 0 sized stack buffer
+51293b54e3c Alexei Starovoitov | bpf: prevent kprobe+bpf deadlocks
+ba5fa596c2a Alexei Starovoitov | bpf: introduce percpu_freelist
+c876972cd0a Alexei Starovoitov | bpf: pre-allocate hash map elements
+da89a517d49 Alexei Starovoitov | bpf: check for reserved flag bits in array and stack maps
+84d79fc953d Alexei Starovoitov | bpf: convert stackmap to pre-allocation
+508dc659f62 Alexei Starovoitov | bpf: bpf_stackmap_copy depends on CONFIG_PERF_EVENTS
+48cb5dedb10 Alexei Starovoitov | bpf: avoid copying junk bytes in bpf_get_current_comm()
+ee5fc9c299f Daniel Borkmann | bpf: add missing map_flags to bpf_map_show_fdinfo
+efa335890ad Al Viro | bpf: reject invalid names right in ->lookup()
+7d14bd75a2c Alexei Starovoitov | perf: remove unused __addr variable
+7f664973338 Hannes Frederic Sowa | tun: use socket locks for sk_{attach,detatch}_filter
+1af142c9084 Alexei Starovoitov | perf: generalize perf_callchain
+d16ff52e5b2 Alexei Starovoitov | perf: split perf_trace_buf_prepare into alloc and update parts
+5bfed42759b Alexei Starovoitov | perf, bpf: allow bpf programs attach to tracepoints
+a5c28bee204 Alexei Starovoitov | bpf: register BPF_PROG_TYPE_TRACEPOINT program type
+97e45ac7553 Alexei Starovoitov | bpf: support bpf_get_stackid() and bpf_perf_event_output() in tracepoint programs
+044243b684c Alexei Starovoitov | bpf: sanitize bpf tracepoint access
+c3905cf99d2 Daniel Borkmann | bpf, verifier: further improve search pruning
+04ad8706620 Alexei Starovoitov | bpf: simplify verifier register state assignments
+ff0750fbf37 Alexei Starovoitov | bpf/verifier: reject invalid LD_ABS | BPF_DW instruction
+a1128216cb2 Daniel Borkmann | bpf, verifier: add bpf_call_arg_meta for passing meta data
+bde8f97d262 Daniel Borkmann | bpf, verifier: add ARG_PTR_TO_RAW_STACK type
+2eea8870671 Daniel Borkmann | bpf: add generic bpf_csum_diff helper
+590b51ed1d5 Daniel Borkmann | bpf: remove artificial bpf_skb_{load, store}_bytes buffer limitation
+16321a7827c Daniel Borkmann | bpf: don't emit mov A,A on return
+402c51bb17f Daniel Borkmann | bpf: fix csum update in bpf_l4_csum_replace helper for udp
+249b453a466 Tom Herbert | net: Add inet_proto_csum_replace_by_diff utility function
+2b5b50e5289 Daniel Borkmann | bpf: allow bpf_csum_diff to feed bpf_l3_csum_replace as well
+144f3c20ca8 Daniel Borkmann | bpf: add flags to bpf_skb_store_bytes for clearing hash
+dd0d3c8e5ab Daniel Borkmann | bpf: make helper function protos static
+2a25d0a42a8 Daniel Borkmann | bpf: make skb->tc_classid also readable
+fa8a4ca077e Daniel Borkmann | bpf, dst: add and use dst_tclassid helper
+e790d69e770 Daniel Borkmann | bpf: convert relevant helper args to ARG_PTR_TO_RAW_STACK
+7ca5e23b69a Daniel Borkmann | bpf: add event output helper for notifications/sampling/logging
+a6574c408be Jann Horn | bpf: fix double-fdput in replace_map_fd_with_map_ptr()
+dbce7e3e6a1 Alexei Starovoitov | bpf: fix refcnt overflow
+3b77e396f15 Alexei Starovoitov | bpf: fix check_map_func_compatibility logic
+e77ea8d63fc Alexei Starovoitov | bpf: cleanup verifier code
+d3db8c9bd32 Alexei Starovoitov | bpf: direct packet access
+47459864694 Alexei Starovoitov | bpf: improve verifier state equivalence
+2a7b43bca85 Daniel Borkmann | bpf: minor cleanups in ebpf code
+760fa53d95c Daniel Borkmann | bpf: add bpf_patch_insn_single helper
+7b6a1b13a3d Daniel Borkmann | bpf: prepare bpf_int_jit_compile/bpf_prog_select_runtime apis
+ccd59f0aabd Arnd Bergmann | bpf: avoid warning for wrong pointer cast
+a263a198fdb Daniel Borkmann | bpf, trace: add BPF_F_CURRENT_CPU flag for bpf_perf_event_output
+5f184985095 Daniel Borkmann | bpf, trace: use READ_ONCE for retrieving file ptr
+f6b7b2fc968 Daniel Borkmann | bpf: move bpf_jit_enable declaration
+54aa5885e4c Daniel Borkmann | bpf: add generic constant blinding for use in jits
+b71b75f71a9 Daniel Borkmann | bpf: rather use get_random_int for randomizations
+824629f7eb6 Eric W. Biederman | bpf: Use mount_nodev not mount_ns to mount the bpf filesystem
+ba12721241e Alexei Starovoitov | bpf: support decreasing order in direct packet access
+1e3c257e1e9 Alexei Starovoitov | bpf: teach verifier to recognize imm += ptr pattern
+8dfc1c832d2 Daniel Borkmann | bpf, inode: disallow userns mounts
+a614227a055 Alexei Starovoitov | bpf: fix matching of data/data_end in verifier
+c0aa8cd7022 Daniel Borkmann | bpf, maps: add release callback
+45afa7d099b Daniel Borkmann | bpf, maps: extend map_fd_get_ptr arguments
+331f8316670 Daniel Borkmann | bpf, maps: flush own entries on perf map release
+bed5a8c6125 Daniel Borkmann | bpf: minor cleanups on fd maps and helpers
+b80acced378 Daniel Borkmann | bpf: don't use raw processor id in generic helper
+f65144b3822 Daniel Borkmann | bpf: generally move prog destruction to RCU deferral
+3f4693dd5a6 Daniel Borkmann | bpf: refactor bpf_prog_get and type check into helper
+b99deef5f0d Martin KaFai Lau | cgroup: bpf: Add BPF_MAP_TYPE_CGROUP_ARRAY
+33c54a0673b Daniel Borkmann | bpf: add bpf_skb_change_proto helper
+9d5f548fbcc Daniel Borkmann | bpf: add bpf_skb_change_type helper
+b17d65bfb58 Martin KaFai Lau | cgroup: bpf: Add bpf_skb_in_cgroup_proto
+870a26800a7 Paul Gortmaker | bpf: make inode code explicitly non-modular
+216ef92007a Daniel Borkmann | bpf: avoid stack copy and use skb ctx for event output
+fff17350a5a Daniel Borkmann | bpf: bpf_event_entry_gen's alloc needs to be in atomic context
+5c7a3da3950 Brenden Blanco | bpf: add bpf_prog_add api for bulk prog refcnt
+244da61b90a Daniel Borkmann | bpf: cleanup bpf_prog_run_{save,clear}_cb helpers
+dba5dfc5e0f Alexei Starovoitov | bpf: wire in data and data_end for cls_act_bpf
+f41433e9eb4 Davide Caratti | net/sched: fix NULL dereference in the error path of tcf_bpf_init()
+46754034128 Daniel Borkmann | cls_bpf: reset class and reuse major in da
+b865e95ad40 Brenden Blanco | bpf: add XDP prog type for early driver filter
+daa65265712 Brenden Blanco | bpf: enable direct packet data write for xdp progs
+a9535ee8b77 Jakub Kicinski | bpf: fix method of PTR_TO_PACKET reg id generation
+c7e44c7ac4b Alexei Starovoitov | bpf: restore behavior of bpf_map_update_elem
+9c843a89096 Daniel Borkmann | bpf: add bpf_get_hash_recalc helper
+20b145c99fb Alexei Starovoitov | bpf: introduce bpf_get_current_task() helper
+c9a70c9cc2d Andrew Morton | kernel/trace/bpf_trace.c: work around gcc-4.4.4 anon union initialization bug
+c9f4176aca9 Sargun Dhillon | bpf: Add bpf_probe_write_user BPF helper to be called in tracers
+ec2cdbad11c Daniel Borkmann | bpf: fix bpf_skb_in_cgroup helper naming
+45c4ea3d30b Alexei Starovoitov | bpf: allow helpers access the packet directly
+64ceed31352 Alexei Starovoitov | bpf: support 8-byte metafield access
+6de65ad3804 Alexei Starovoitov | bpf: perf_event progs should only use preallocated maps
+fb68284dcba Daniel Borkmann | bpf: fix range propagation on direct packet access
+93c4433c661 Daniel Borkmann | bpf: fix write helpers with regards to non-linear parts
+ea520ac24f5 Linus Lüssing | Add skb_postpush_rcsum helper
+cf18e2ef4ec Daniel Borkmann | bpf: add bpf_skb_change_tail helper
+df07e8dd687 Daniel Borkmann | bpf: enable event output helper also for xdp types
+f7c791afea1 Daniel Borkmann | bpf: get rid of cgroup helper related ifdefs
+20eefb60fa5 Daniel Borkmann | bpf: minor cleanups in helpers
+ef288408cff Alexei Starovoitov | bpf: allow bpf_get_prandom_u32() to be used in tracing
+991f3da00de Alexei Starovoitov | bpf: introduce BPF_PROG_TYPE_PERF_EVENT program type
+dec4c803050 Daniel Borkmann | bpf: add BPF_SIZEOF and BPF_FIELD_SIZEOF macros
+69ed411a262 Daniel Borkmann | bpf, perf: split bpf_perf_event_output
+ddf799e87a2 Daniel Borkmann | bpf: add own ctx rewriter on ifindex for clsact progs
+b69c0b54ee7 Daniel Borkmann | bpf: enforce recursion limit on redirects
+40be85040ca Daniel Borkmann | bpf: also call skb_postpush_rcsum on xmit occasions
+18f398966d4 Daniel Borkmann | bpf: fix checksum fixups on bpf_skb_store_bytes
+60fb3882655 Daniel Borkmann | bpf: add BPF_CALL_x macros for declaring helpers
+b741974fcc9 Daniel Borkmann | bpf, verifier: enforce larger zero range for pkt on overloading stack buffs
+10122e7f845 Daniel Borkmann | bpf: direct packet write and access for helpers for clsact progs
+2f6d97fafe7 Jakub Kicinski | bpf: don't (ab)use instructions to store state
+48799053332 Jakub Kicinski | bpf: expose internal verfier structures
+162fffa1be5 Jakub Kicinski | bpf: enable non-core use of the verfier
+6273af275e7 Jakub Kicinski | bpf: recognize 64bit immediate loads as consts
+9c7373f43bc Mickaël Salaün | bpf: Set register type according to is_valid_access()
+de1b1874c8b Shaohua Li | bpf: clean up put_cpu_var usage
+11148a4f458 Josef Bacik | bpf: allow access into map value arrays
+4eb1aa78b6d Daniel Borkmann | bpf: fix htab map destruction when extra reserve is in use
+ff3292adb0c Josef Bacik | bpf: fix range arithmetic for bpf map access
+772eda67ef2 Josef Bacik | bpf: fix states equal logic for varlen access
+6dadf9e3bc5 Thomas Graf | bpf: Detect identical PTR_TO_MAP_VALUE_OR_NULL registers
+ca65d69827f Alexei Starovoitov | bpf: fix state equivalence
+7b25889bdbd Daniel Borkmann | bpf: fix regression on verifier pruning wrt map lookups
+195a7153be8 Daniel Borkmann | bpf: fix mark_reg_unknown_value for spilled regs on map value marking
+9cfe2d48141 Alexei Starovoitov | bpf: improve verifier packet range checks
+f423e7f61ee Yonghong Song | bpf: enhance verifier to understand stack pointer arithmetic
+5d5cf34f7e4 Daniel Borkmann | bpf: don't let ldimm64 leak map addresses on unprivileged
+1e19cddcbdc Daniel Mack | UPSTREAM: bpf: add BPF_PROG_ATTACH and BPF_PROG_DETACH commands
+38d6b7f2671 Daniel Mack | UPSTREAM: bpf: add new prog type for cgroup socket filtering
+08889d53703 Chenbo Feng | FROMLIST: [net-next,v2,1/2] bpf: Allow CGROUP_SKB eBPF program to access sk_buff
+19d528eb0e6 Chenbo Feng | FROMLIST: [net-next,v2,2/2] bpf: Remove the capability check for cgroup skb eBPF program
+b2d8bdd8567 Daniel Borkmann | FROMLIST: bpf: cgroup skb progs cannot access ld_abs/ind
+1b096811b05 Daniel Borkmann | bpf: don't trigger OOM killer under pressure with map alloc
+e21dcae4e2a Daniel Borkmann | bpf: prevent leaking pointer via xadd on unpriviledged
+1d2bb2a115f John Fastabend | bpf, verifier: add additional patterns to evaluate_reg_imm_alu
+b65f39cef3a Daniel Borkmann | bpf: adjust verifier heuristics
+e4aae06fbf2 Daniel Borkmann | bpf, verifier: fix alu ops against map_value{, _adj} register types
+32f09217624 Daniel Borkmann | bpf: fix mixed signed/unsigned derived min/max value bounds
+082b40be18e Edward Cree | bpf/verifier: fix min/max handling in BPF_SUB
+c98872c28ea Edward Cree | bpf/verifier: reject BPF_ALU64|BPF_END
+1514031e888 Chenbo Feng | BACKPORT: bpf: Add file mode configuration into bpf maps
+3de480a94fe Eric Dumazet | bpf: fix lockdep splat
+8e3e4d8afc1 Alexei Starovoitov | bpf: adjust insn_aux_data when patching insns
+a241dfe421e Alexei Starovoitov | bpf: fix branch pruning logic
+7c6d66d9c05 Jann Horn | bpf: reject out-of-bounds stack pointer calculation
+4f1b838b6c5 Jann Horn | bpf: fix incorrect sign extension in check_alu_op()
+1bfb76e819a Ben Hutchings | bpf/verifier: Fix states_equal() comparison of pointer and UNKNOWN
+67170dc5122 Alexei Starovoitov | bpf: move fixup_bpf_calls() function
+54fc6351b11 Alexei Starovoitov | bpf: refactor fixup_bpf_calls()
+2a55586b44d Alexei Starovoitov | bpf: prevent out-of-bounds speculation
+c5457bb677f Daniel Borkmann | bpf, array: fix overflow in max_entries and undefined behavior in index_mask
+cc5f8de74b4 Alexei Starovoitov | bpf: fix bpf_tail_call() x64 JIT
+3a2af497b34 Alexei Starovoitov | bpf: introduce BPF_JIT_ALWAYS_ON config
+166c7b24837 Daniel Borkmann | bpf: arsh is not supported in 32 bit alu thus reject it
+727aa73d2c8 Eric Dumazet | bpf: fix divides by zero
+b8c23a6e525 Alexei Starovoitov | bpf: fix 32-bit divide by zero
+20514bdb9d6 Daniel Borkmann | bpf: reject stores into ctx via st and xadd
+1c2f317701e Sami Tolvanen | bpf: fix function type for __bpf_prog_run
+9fa58d611a7 Daniel Borkmann | bpf: fix wrong exposure of map_flags into fdinfo for lpm
+94dbb6f303d Daniel Borkmann | bpf: fix mlock precharge on arraymaps
+bf315ba0a87 Eric Dumazet | bpf: add schedule points in percpu arrays management
+7f0d95db9a8 Wang Nan | perf/core: Set event's default ::overflow_handler()
+790dcd3e568 Alexei Starovoitov | perf, bpf: add perf events core support for BPF_PROG_TYPE_PERF_EVENT programs
+962dc903f3e Willem de Bruijn | UPSTREAM: netfilter: xt_bpf: support ebpf
+f320d634252 Shmulik Ladkani | UPSTREAM: netfilter: xt_bpf: Fix XT_BPF_MODE_FD_PINNED mode of 'xt_bpf_info_v1'
+fd93e7382f4 Jann Horn | UPSTREAM: netfilter: xt_bpf: add overflow checks
+7cbc5f008bc Al Viro | BACKPORT: fix "netfilter: xt_bpf: Fix XT_BPF_MODE_FD_PINNED mode of 'xt_bpf_info_v1'"
+dae7945168d Chenbo Feng | bpf: skip unnecessary capability check
+0fab43f33fc Teng Qin | bpf: map_get_next_key to return first key on NULL
+51b24e803d8 Jakub Kicinski | bpf: fix references to free_bpf_prog_info() in comments
+bf326b89d3b Ben Hutchings | bpf/verifier: Add spi variable to check_stack_write()
+91e91768f71 Ben Hutchings | bpf/verifier: Pass instruction index to check_mem_access() and check_xadd()
+ca6622fbb4c Alexei Starovoitov | bpf: Prevent memory disambiguation attack
+196facf08f2 Alexei Starovoitov | bpf: check pending signals while verifying programs
+9f2eb3d1abf Alexei Starovoitov | bpf: fix struct htab_elem layout
+e789d1586cb Alexei Starovoitov | bpf: convert htab map to hlist_nulls
+9cad8b245d0 Chenbo Feng | UPSTREAM: bpf: relax inode permission check for retrieving bpf program
+ef2100678c8 Valdis Klētnieks | bpf: silence warning messages in core
+4a1dd8a4ccf Daniel Borkmann | bpf: get rid of pure_initcall dependency to enable jits
+576d2276045 Daniel Borkmann | bpf: restrict access to core bpf sysctls
+c9bdda70470 Daniel Borkmann | bpf: add bpf_jit_limit knob to restrict unpriv allocations
+4a010cf608e Yonghong Song | UPSTREAM: bpf: use the same condition in perf event set/free bpf handler
+1057a6a93b2 Alexei Starovoitov | perf, bpf: minimize the size of perf_trace_() tracepoint handler
+7e2a9b85da0 Daniel Borkmann | bpf: add helper to invalidate hash
+7ee965f93b9 Chenbo Feng | ANDROID: Fix missing uapi headers
+446a1b9f3ed Daniel Borkmann | bpf: Fix buggy rsh min/max bounds tracking
+9ecbf8093d4 Daniel Borkmann | bpf: fix bpf_jit_limit knob for PAGE_SIZE >= 64K
+2fc7221e850 Alexander Lobakin | net, sysctl: Fix compiler warning when only cBPF is present
+4a517373a41 Arnd Bergmann | perf, bpf: fix conditional call to bpf_overflow_handler
+60391ca4945 Chenbo Feng | FROMLIST: [net-next,v2,1/2] bpf: Allow CGROUP_SKB eBPF program to access sk_buff
+27006efaff0 Daniel Borkmann | bpf, trace: add BPF_F_CURRENT_CPU flag for bpf_perf_event_read
+f50612445b0 Daniel Borkmann | bpf, trace: fetch current cpu only once
+6d284b14b67 Julia Lawall | bpf: Constify bpf_verifier_ops structure
+04265ad257b Daniel Borkmann | bpf: use bpf_get_smp_processor_id_proto instead of raw one
+81674452240 Daniel Mack | UPSTREAM: net: filter: run cgroup eBPF ingress programs
+3377ef2debe Jesper Dangaard Brouer | bpf: Remove MTU check in __bpf_skb_max_len
+a7a27c4d1ef Daniel Borkmann | bpf: add bpf_clone_redirect to bpf_helper_changes_pkt_data
+33578415025 Maciej Żenczykowski | FROMGIT: bpf: Do not change gso_size during bpf_skb_change_proto()
+df03d6e78f0 Bui Quang Minh | bpf: Check for integer overflow when using roundup_pow_of_two()
+8bba01a8daf Thomas Gleixner | bpf: Remove recursion prevention from rcu free callback
+047cb3d12d7 Daniel Borkmann | FROMLIST: bpf: cgroup skb progs cannot access ld_abs/ind
+619528dfa37 Daniel Borkmann | bpf: fix bpf_trace_printk on 32 bit archs
+102864a4978 Jayant Chowdhary | bpf: Fix un-initialized variable in bpf_trace_printk
+75c4952426f Joel Fernandes | BACKPORT: Add support for BPF_FUNC_probe_read_str
+335bf16adf7 Eric Dumazet | net: constify sock_diag_check_cookie()
+6f24c998a49 Daniel Borkmann | perf, events: add non-linear data support for raw records
+a48d95999a9 Eric Dumazet | net: add real socket cookies
+886c10b92c7 Chenbo Feng | BACKPORT: UPSTREAM: Add a helper function to get socket cookie in eBPF
+310169273d4 Chenbo Feng | BACKPORT: UPSTREAM: Add a eBPF helper function to retrieve socket uid
+6e0189f4385 Chenbo Feng | FROMLIST: [net-next,v2,1/2] bpf: Allow CGROUP_SKB eBPF program to access sk_buff
+1e232513155 Chenbo Feng | BACKPORT [FROMLIST] New getsockopt option to get socket cookie
+1953a8ee359 Daniel Mack | net: ipv4, ipv6: run cgroup eBPF egress programs
+47742c6b99d Chenbo Feng | FROMLIST: ipv6: Initial skb->dev and skb->protocol in ip6_output
+5dc75d7114e Chenbo Feng | FROMLIST: bpf: Remove duplicate tcp_filter hook in ipv6
+f9edc12a01e Tejun Heo | sock, cgroup: add sock->sk_cgroup
+dfaf409eeb1 Daniel Mack | UPSTREAM: cgroup: add support for eBPF programs
+652b994dda6 Willem de Bruijn | BACKPORT: UPSTREAM: bpf: pass sk to helper functions
+55ba1402e36 Alexei Starovoitov | BACKPORT: bpf: introduce BPF_F_ALLOW_OVERRIDE flag
+7780e0c4fc4 Alexei Starovoitov | BACKPORT: bpf: multi program support for cgroup+bpf
+5cc307a3cd0 Yonghong Song | BACKPORT: bpf: permit multiple bpf attachments for a single perf event
+e11b4296a88 Eric Dumazet | UPSTREAM: bpf: restore skb->sk before pskb_trim() call
+b566b66d5c8 Sami Tolvanen | ANDROID: bpf: validate bpf_func when BPF_JIT is enabled with CFI
+a812481c0d8 Cong Wang | cgroup: fix cgroup_sk_alloc() for sk_clone_lock()
+09007cbe275 Shakeel Butt | cgroup: memcg: net: do not associate sock with unrelated cgroup
+44ebed30fe6 Chenbo Feng | FROMLIST: Remove the redundant skb->dev initialization in ip6_fragment
+b741831800a Yann Droneaud | perf: Introduce a flag to enable close-on-exec in perf_event_open()
+7ac9be414f6 Daniel Borkmann | bpf, events: fix offset in skb copy handler
+e734b62ffbc Nicolas Schichan | ARM: net: fix condition for load_order > 0 when translating load instructions.
+ca05e34262e Chenbo Feng | BACKPORT: security: bpf: Add LSM hooks for bpf object related syscall
+278e2727f81 Chenbo Feng | UPSTREAM: selinux: bpf: Add selinux check for eBPF syscall operations
+443930a66c2 Chenbo Feng | UPSTREAM: selinux: bpf: Add addtional check for bpf object file receive
+6ac9dbff83e Shubham Bansal | arm: eBPF JIT compiler
+88dc9a19385 Greg Kroah-Hartman | bpf: Explicitly memset the bpf_attr structure
+bc09a013272 Daniel Borkmann | bpf: fix map not being uncharged during map creation failure
+29564b3636e Will Deacon | ARM: 7928/1: kconfig: select HAVE_EFFICIENT_UNALIGNED_ACCESS for CPUv6+ && MMU
+70986ac3aec Martin KaFai Lau | cgroup: Add cgroup_get_from_fd
+c5ac907176b Derek | cgroup: Add compat cgroup2 fs
+9b6883ea01d Daniel Borkmann | bpf: move clearing of A/X into classic to eBPF migration prologue
+0d50f0025e2 Daniel Borkmann | bpf: prepare bpf_int_jit_compile/bpf_prog_select_runtime apis
+1af99ad028a Anay Wadhera | arm64: bpf_jit_comp: drop artifact
+879ea3758cd Yaroslav Zviezda | Wire up bpf() syscall for arm64
+8a8a50ddd96 Yaroslav Zviezda | utsname: allow to report arbitrary kernel version to userspace
+8cb5cdc0e66 Yaroslav Zviezda | utsname: spoof kernel version for netbpfload

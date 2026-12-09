@@ -1,0 +1,27 @@
+From dcd846a78e3f011c102a81a57921d21846b92038 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 09:58:01 +0800
+Subject: [PATCH 3/8] trelte-common: optional permissive cmdline via
+ N910U_SELINUX_PERMISSIVE
+
+---
+ BoardConfigCommon.mk | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 81ec7b2..545767d 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -312,3 +312,9 @@ PRODUCT_COPY_FILES += \
+ PRODUCT_SOONG_NAMESPACES += $(LOCAL_PATH) hardware/samsung
+ 
+ 
++
++# LOS20 n910u: SELinux is ENFORCING by default. Build the permissive
++# fallback with: N910U_SELINUX_PERMISSIVE=true m bacon (userdebug only).
++ifeq ($(N910U_SELINUX_PERMISSIVE),true)
++BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive
++endif
+-- 
+2.47.3
+

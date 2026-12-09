@@ -1,0 +1,30 @@
+From f7d5c3df105d464497522732c91805cb46a11c02 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 09:28:52 +0800
+Subject: [PATCH] utils: Threads: Handle empty thread names (from
+ universal5433_patches)
+
+Change-Id: I352e6dfe5770c7e389024e1e8e8d80e163cb1c55
+---
+ libutils/Threads.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/libutils/Threads.cpp b/libutils/Threads.cpp
+index e756fec..d9a5eae 100644
+--- a/libutils/Threads.cpp
++++ b/libutils/Threads.cpp
+@@ -657,7 +657,10 @@ status_t Thread::readyToRun()
+ 
+ status_t Thread::run(const char* name, int32_t priority, size_t stack)
+ {
+-    LOG_ALWAYS_FATAL_IF(name == nullptr, "thread name not provided to Thread::run");
++    if (name == nullptr) {
++        ALOGW("Thread name not provided to Thread::run");
++        name = 0;
++    }
+ 
+     Mutex::Autolock _l(mLock);
+ 
+-- 
+2.47.3
+

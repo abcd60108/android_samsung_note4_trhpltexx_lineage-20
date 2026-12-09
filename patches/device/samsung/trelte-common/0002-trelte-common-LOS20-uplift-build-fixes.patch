@@ -1,0 +1,869 @@
+From 5bbbc4befec87ea740b15b7d0d292bbef794bca6 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 09:57:39 +0800
+Subject: [PATCH 2/8] trelte-common: LOS20 uplift (build fixes)
+
+- init: libbase include path moved to system/libbase
+- drop TARGET_RECOVERY_DEVICE_MODULES libinit_trelte (static lib, not a module)
+- drop libhidl/ and shims/libcutils (provided by hardware/lineage/compat)
+- gpsd shim: build as system lib (libsensor has no vendor variant in 13)
+- power: remove vendor.lineage.power@1.0 (gone in LOS20), keep IPower@1.0
+- packages: ANT+, Snap, audio implmsd, omx impl, textclassifier bundle,
+  wifilogd/wlutil dropped; clearkey -> AIDL drm-service.clearkey;
+  light -> AIDL android.hardware.light-service.samsung; IR -> ir@1.0-service.samsung
+- audio: audio.a2dp.default (apex-only in 13) -> BT audio HAL
+  (audio.bluetooth.default + bluetooth.audio-impl + audio.service)
+- PRODUCT_SOONG_NAMESPACES += hardware/samsung
+- manifest: drop lineage power, hidl light, clearkey 1.3 entries
+---
+ BoardConfigCommon.mk                         |   3 +-
+ configs/audio/audio_policy_configuration.xml |   4 +-
+ device-common.mk                             |  34 +--
+ init/Android.bp                              |   2 +-
+ libhidl/Android.mk                           |  28 ---
+ manifest.xml                                 |  20 --
+ power/Android.mk                             |   3 +-
+ power/Power.cpp                              |   8 -
+ power/Power.h                                |  12 +-
+ power/service.cpp                            |   5 -
+ shims/gpsd/Android.bp                        |   1 -
+ shims/libcutils/Android.mk                   |  25 ---
+ shims/libcutils/jstring.h                    |  46 ----
+ shims/libcutils/strdup16to8.cpp              | 168 ---------------
+ shims/libcutils/strdup8to16.cpp              | 215 -------------------
+ 15 files changed, 21 insertions(+), 553 deletions(-)
+ delete mode 100644 libhidl/Android.mk
+ delete mode 100644 shims/libcutils/Android.mk
+ delete mode 100644 shims/libcutils/jstring.h
+ delete mode 100644 shims/libcutils/strdup16to8.cpp
+ delete mode 100644 shims/libcutils/strdup8to16.cpp
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 5f0e9df..81ec7b2 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -35,7 +35,6 @@ TARGET_ALLOWS_INVALID_PTHREAD := true
+ 
+ # Init
+ TARGET_INIT_VENDOR_LIB := //$(LOCAL_PATH):libinit_trelte
+-TARGET_RECOVERY_DEVICE_MODULES := //$(LOCAL_PATH):libinit_trelte
+ 
+ ### FILESYSTEM
+ 
+@@ -310,6 +309,6 @@ PRODUCT_COPY_FILES += \
+ 	$(LOCAL_PATH)/configs/wifi/p2p_supplicant_overlay.conf:system/vendor/etc/wifi/p2p_supplicant_overlay.conf
+ 
+ # Soong namespaces
+-PRODUCT_SOONG_NAMESPACES += $(LOCAL_PATH)
++PRODUCT_SOONG_NAMESPACES += $(LOCAL_PATH) hardware/samsung
+ 
+ 
+diff --git a/configs/audio/audio_policy_configuration.xml b/configs/audio/audio_policy_configuration.xml
+index 4bb8525..3db9516 100644
+--- a/configs/audio/audio_policy_configuration.xml
++++ b/configs/audio/audio_policy_configuration.xml
+@@ -107,8 +107,8 @@
+             </routes>
+         </module>
+ 
+-        <!-- A2DP Input Audio HAL -->
+-        <xi:include href="/vendor/etc/a2dp_audio_policy_configuration.xml"/>
++        <!-- Bluetooth Audio HAL (LOS20: replaces legacy a2dp module) -->
++        <xi:include href="/vendor/etc/bluetooth_audio_policy_configuration.xml"/>
+ 
+         <!-- Usb Audio HAL -->
+         <xi:include href="/vendor/etc/usb_audio_policy_configuration.xml"/>
+diff --git a/device-common.mk b/device-common.mk
+index 96225c8..cf4e46b 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -32,18 +32,15 @@ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/telephony/apns-conf.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/apns-conf.xml \
+     $(LOCAL_PATH)/configs/telephony/spn-conf.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/spn-conf.xml
+ 
+-# ANT+
+-PRODUCT_PACKAGES += \
+-    AntHalService \
+-    com.dsi.ant.antradio_library \
+-    libantradio
++# ANT+ (dropped for LOS20: library module no longer exists)
+ 
+ # Audio
+ PRODUCT_PACKAGES += \
+     android.hardware.audio@4.0-impl \
+-    android.hardware.audio@4.0-implmsd \
+     android.hardware.audio.effect@4.0-impl \
+-    audio.a2dp.default \
++    android.hardware.audio.service \
++    android.hardware.bluetooth.audio-impl \
++    audio.bluetooth.default \
+     audio.usb.default \
+     audio.r_submix.default \
+     audio.primary.universal5433 \
+@@ -54,7 +51,7 @@ PRODUCT_PACKAGES += \
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/audio/audio_effects.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects.xml \
+     $(LOCAL_PATH)/configs/audio/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml \
+-    frameworks/av/services/audiopolicy/config/a2dp_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/a2dp_audio_policy_configuration.xml \
++    frameworks/av/services/audiopolicy/config/bluetooth_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_audio_policy_configuration.xml \
+     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml \
+     frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/r_submix_audio_policy_configuration.xml \
+     frameworks/av/services/audiopolicy/config/audio_policy_volumes.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_volumes.xml \
+@@ -80,8 +77,7 @@ PRODUCT_COPY_FILES += \
+ PRODUCT_PACKAGES += \
+     android.hardware.camera.provider@2.4-impl-legacy \
+     camera.device@1.0-impl-legacy \
+-    camera.universal5433 \
+-    Snap
++    camera.universal5433
+ 
+ # Codecs
+ PRODUCT_PACKAGES += \
+@@ -108,7 +104,7 @@ PRODUCT_PACKAGES += \
+ PRODUCT_PACKAGES += \
+     android.hardware.drm@1.0-impl \
+     android.hardware.drm@1.0-service \
+-    android.hardware.drm@1.3-service.clearkey
++    android.hardware.drm-service.clearkey
+ 
+ # Fingerprint
+ PRODUCT_PACKAGES += \
+@@ -186,15 +182,12 @@ PRODUCT_PACKAGES += \
+     android.hidl.base@1.0 \
+     android.hidl.manager@1.0 \
+     libhidltransport \
+-    libhidltransport.vendor \
+     libhwbinder \
+-    libhwbinder.vendor \
+     vndservicemanager
+ 
+ # IR
+ PRODUCT_PACKAGES += \
+-    android.hardware.ir@1.0-impl \
+-    consumerir.universal5433
++    android.hardware.ir@1.0-service.samsung
+ 
+ # Key-layout
+ PRODUCT_COPY_FILES += \
+@@ -245,7 +238,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
+ 
+ # Lights
+ PRODUCT_PACKAGES += \
+-    android.hardware.light@2.0-service.samsung
++    android.hardware.light-service.samsung
+ 
+ # Media profile
+ PRODUCT_COPY_FILES += \
+@@ -269,7 +262,6 @@ PRODUCT_PACKAGES += \
+ 
+ # OMX
+ PRODUCT_PACKAGES += \
+-    android.hardware.media.omx@1.0-impl \
+     android.hardware.media.omx@1.0-service
+ 
+ # Permissions
+@@ -311,7 +303,6 @@ PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.software.picture_in_picture.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.picture_in_picture.xml \
+     frameworks/native/data/etc/android.software.sip.voip.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.sip.voip.xml \
+     frameworks/native/data/etc/handheld_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/handheld_core_hardware.xml \
+-    external/ant-wireless/antradio-library/com.dsi.ant.antradio_library.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/com.dsi.ant.antradio_library.xml \
+     $(LOCAL_PATH)/configs/permissions/com.samsung.permission.HRM_EXT.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/com.samsung.permission.HRM_EXT.xml \
+     $(LOCAL_PATH)/configs/permissions/com.samsung.permission.SSENSOR.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/com.samsung.permission.SSENSOR.xml \
+     $(LOCAL_PATH)/configs/permissions/com.sec.feature.spo2.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/com.sec.feature.spo2.xml
+@@ -376,9 +367,6 @@ PRODUCT_COPY_FILES += \
+ # Setup dalvik vm configs
+ $(call inherit-product, frameworks/native/build/phone-xhdpi-2048-dalvik-heap.mk)
+ 
+-# TextClassifier smart selection model files
+-PRODUCT_PACKAGES += \
+-    textclassifier.smartselection.bundle1
+ 
+ # USB HAL
+ PRODUCT_PACKAGES += \
+@@ -394,9 +382,7 @@ PRODUCT_PACKAGES += \
+     TetheringConfigOverlay \
+     wpa_supplicant \
+     wpa_supplicant.conf \
+-    wificond \
+-    wifilogd \
+-    wlutil
++    wificond
+ 
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/wifi/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf \
+diff --git a/init/Android.bp b/init/Android.bp
+index 7e3202a..f947b8a 100644
+--- a/init/Android.bp
++++ b/init/Android.bp
+@@ -20,7 +20,7 @@ cc_library_static {
+     recovery_available: true,
+     srcs: ["init_trelte.cpp"],
+     include_dirs: [
+-        "system/core/base/include",
++        "system/libbase/include",
+         "system/core/init"
+     ],
+     shared_libs: [
+diff --git a/libhidl/Android.mk b/libhidl/Android.mk
+deleted file mode 100644
+index 428655c..0000000
+--- a/libhidl/Android.mk
++++ /dev/null
+@@ -1,28 +0,0 @@
+-#
+-# Copyright (C) 2017 The LineageOS Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-include $(CLEAR_VARS)
+-LOCAL_SHARED_LIBRARIES := libhidltransport
+-LOCAL_MODULE := android.hidl.base@1.0
+-LOCAL_MODULE_TAGS := optional
+-LOCAL_MODULE_CLASS := SHARED_LIBRARIES
+-include $(BUILD_SHARED_LIBRARY)
+-
+-include $(CLEAR_VARS)
+-LOCAL_SHARED_LIBRARIES := libhidltransport
+-LOCAL_MODULE := android.hidl.manager@1.0
+-LOCAL_MODULE_TAGS := optional
+-LOCAL_MODULE_CLASS := SHARED_LIBRARIES
+-include $(BUILD_SHARED_LIBRARY)
+diff --git a/manifest.xml b/manifest.xml
+index 779aa18..39eb8db 100644
+--- a/manifest.xml
++++ b/manifest.xml
+@@ -69,9 +69,7 @@
+         </interface>
+         <fqname>@1.0::ICryptoFactory/default</fqname>
+         <fqname>@1.0::IDrmFactory/default</fqname>
+-        <fqname>@1.3::ICryptoFactory/clearkey</fqname>
+         <fqname>@1.1::ICryptoFactory/widevine</fqname>
+-        <fqname>@1.3::IDrmFactory/clearkey</fqname>
+         <fqname>@1.0::IDrmFactory/widevine</fqname>
+         <fqname>@1.1::IDrmFactory/widevine</fqname>
+     </hal>
+@@ -139,15 +137,6 @@
+             <instance>default</instance>
+         </interface>
+     </hal>
+-    <hal format="hidl">
+-        <name>android.hardware.light</name>
+-        <transport>hwbinder</transport>
+-        <version>2.0</version>
+-        <interface>
+-            <name>ILight</name>
+-            <instance>default</instance>
+-        </interface>
+-    </hal>
+     <hal format="hidl">
+         <name>android.hardware.media.omx</name>
+         <transport>hwbinder</transport>
+@@ -188,15 +177,6 @@
+             <instance>default</instance>
+         </interface>
+     </hal>
+-    <hal format="hidl">
+-        <name>vendor.lineage.power</name>
+-        <transport>hwbinder</transport>
+-        <version>1.0</version>
+-        <interface>
+-            <name>ILineagePower</name>
+-            <instance>default</instance>
+-        </interface>
+-    </hal>
+     <hal format="hidl">
+         <name>android.hardware.radio</name>
+         <transport>hwbinder</transport>
+diff --git a/power/Android.mk b/power/Android.mk
+index f8cf086..b001782 100644
+--- a/power/Android.mk
++++ b/power/Android.mk
+@@ -31,8 +31,7 @@ LOCAL_SHARED_LIBRARIES := \
+     libbinder \
+     libhidlbase \
+     libutils \
+-    android.hardware.power@1.0 \
+-    vendor.lineage.power@1.0
++    android.hardware.power@1.0
+ 
+ LOCAL_STATIC_LIBRARIES := libc++fs
+ 
+diff --git a/power/Power.cpp b/power/Power.cpp
+index 11a8fad..1a9ffd9 100644
+--- a/power/Power.cpp
++++ b/power/Power.cpp
+@@ -151,14 +151,6 @@ Return<void> Power::getPlatformLowPowerStats(getPlatformLowPowerStats_cb _hidl_c
+     return Void();
+ }
+ 
+-Return<int32_t> Power::getFeature(LineageFeature feature) {
+-    switch (feature) {
+-        case LineageFeature::SUPPORTED_PROFILES:
+-            return static_cast<int32_t>(PowerProfile::MAX);
+-        default:
+-            return -1;
+-    }
+-}
+ 
+ void Power::initialize() {
+     findInputNodes();
+diff --git a/power/Power.h b/power/Power.h
+index 2a8b8af..0f8f22d 100644
+--- a/power/Power.h
++++ b/power/Power.h
+@@ -20,7 +20,6 @@
+ #include <android/hardware/power/1.0/IPower.h>
+ #include <hidl/MQDescriptor.h>
+ #include <hidl/Status.h>
+-#include <vendor/lineage/power/1.0/ILineagePower.h>
+ 
+ namespace android {
+ namespace hardware {
+@@ -36,9 +35,11 @@ using ::android::hardware::hidl_vec;
+ using ::android::hardware::Return;
+ using ::android::hardware::Void;
+ 
+-using ::vendor::lineage::power::V1_0::ILineagePower;
+-using ::vendor::lineage::power::V1_0::LineageFeature;
+-using ::vendor::lineage::power::V1_0::LineagePowerHint;
++// LOS20: vendor.lineage.power@1.0 is gone; keep the old hint values locally
++enum class LineagePowerHint : int32_t {
++    CPU_BOOST = 0x00000110,
++    SET_PROFILE = 0x00000111,
++};
+ 
+ // clang-format off
+ enum PowerProfile {
+@@ -49,13 +50,12 @@ enum PowerProfile {
+ };
+ // clang-format on
+ 
+-struct Power : public IPower, public ILineagePower {
++struct Power : public IPower {
+     Return<void> setInteractive(bool interactive) override;
+     Return<void> powerHint(PowerHint hint, int32_t data) override;
+     Return<void> setFeature(Feature feature, bool activate) override;
+     Return<void> getPlatformLowPowerStats(getPlatformLowPowerStats_cb _hidl_cb) override;
+ 
+-    Return<int32_t> getFeature(LineageFeature feature) override;
+ 
+   private:
+     void initialize();
+diff --git a/power/service.cpp b/power/service.cpp
+index 906c0e1..13cdb92 100644
+--- a/power/service.cpp
++++ b/power/service.cpp
+@@ -44,11 +44,6 @@ int main() {
+         goto shutdown;
+     }
+ 
+-    status = power->ILineagePower::registerAsService();
+-    if (status != OK) {
+-        LOG(ERROR) << "Could not register service (ILineagePower) for Power HAL";
+-        goto shutdown;
+-    }
+ 
+     LOG(INFO) << "Power HAL service is Ready.";
+     joinRpcThreadpool();
+diff --git a/shims/gpsd/Android.bp b/shims/gpsd/Android.bp
+index 28471e9..7fb3149 100644
+--- a/shims/gpsd/Android.bp
++++ b/shims/gpsd/Android.bp
+@@ -1,6 +1,5 @@
+ cc_library_shared {
+     name: "libshim_gpsd",
+-    proprietary: true,
+ 	
+     srcs: [
+ 		"gpsd.cpp",
+diff --git a/shims/libcutils/Android.mk b/shims/libcutils/Android.mk
+deleted file mode 100644
+index a9bc456..0000000
+--- a/shims/libcutils/Android.mk
++++ /dev/null
+@@ -1,25 +0,0 @@
+-#
+-# Copyright (C) 2020 The LineageOS Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-LOCAL_PATH := $(call my-dir)
+-include $(CLEAR_VARS)
+-
+-LOCAL_SRC_FILES := strdup16to8.cpp strdup8to16.cpp
+-LOCAL_MODULE := libcutils_shim
+-LOCAL_MODULE_CLASS := SHARED_LIBRARIES
+-LOCAL_SHARED_LIBRARIES := libcutils
+-LOCAL_VENDOR_MODULE := true
+-
+-include $(BUILD_SHARED_LIBRARY)
+diff --git a/shims/libcutils/jstring.h b/shims/libcutils/jstring.h
+deleted file mode 100644
+index a342608..0000000
+--- a/shims/libcutils/jstring.h
++++ /dev/null
+@@ -1,46 +0,0 @@
+-/*
+- * Copyright (C) 2006 The Android Open Source Project
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- *      http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-#ifndef __CUTILS_STRING16_H
+-#define __CUTILS_STRING16_H
+-
+-#include <stdint.h>
+-#include <stddef.h>
+-
+-#ifdef __cplusplus
+-extern "C" {
+-#endif
+-
+-#if __STDC_VERSION__ < 201112L && __cplusplus < 201103L
+-  typedef uint16_t char16_t;
+-#endif
+-  // otherwise char16_t is a keyword with the right semantics
+-
+-extern char * strndup16to8 (const char16_t* s, size_t n);
+-extern size_t strnlen16to8 (const char16_t* s, size_t n);
+-extern char * strncpy16to8 (char *dest, const char16_t*s, size_t n);
+-
+-extern char16_t * strdup8to16 (const char* s, size_t *out_len);
+-extern size_t strlen8to16 (const char* utf8Str);
+-extern char16_t * strcpy8to16 (char16_t *dest, const char*s, size_t *out_len);
+-extern char16_t * strcpylen8to16 (char16_t *dest, const char*s, int length,
+-    size_t *out_len);
+-
+-#ifdef __cplusplus
+-}
+-#endif
+-
+-#endif /* __CUTILS_STRING16_H */
+diff --git a/shims/libcutils/strdup16to8.cpp b/shims/libcutils/strdup16to8.cpp
+deleted file mode 100644
+index d24ac33..0000000
+--- a/shims/libcutils/strdup16to8.cpp
++++ /dev/null
+@@ -1,168 +0,0 @@
+-/* libs/cutils/strdup16to8.c
+-**
+-** Copyright 2006, The Android Open Source Project
+-**
+-** Licensed under the Apache License, Version 2.0 (the "License"); 
+-** you may not use this file except in compliance with the License. 
+-** You may obtain a copy of the License at 
+-**
+-**     http://www.apache.org/licenses/LICENSE-2.0 
+-**
+-** Unless required by applicable law or agreed to in writing, software 
+-** distributed under the License is distributed on an "AS IS" BASIS, 
+-** WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. 
+-** See the License for the specific language governing permissions and 
+-** limitations under the License.
+-*/
+-
+-#include "jstring.h"
+-
+-#include <assert.h>
+-#include <limits.h>  /* for SIZE_MAX */
+-#include <stdlib.h>
+-
+-
+-/**
+- * Given a UTF-16 string, compute the length of the corresponding UTF-8
+- * string in bytes.
+- */
+-extern size_t strnlen16to8(const char16_t* utf16Str, size_t len)
+-{
+-    size_t utf8Len = 0;
+-
+-    /* A small note on integer overflow. The result can
+-     * potentially be as big as 3*len, which will overflow
+-     * for len > SIZE_MAX/3.
+-     *
+-     * Moreover, the result of a strnlen16to8 is typically used
+-     * to allocate a destination buffer to strncpy16to8 which
+-     * requires one more byte to terminate the UTF-8 copy, and
+-     * this is generally done by careless users by incrementing
+-     * the result without checking for integer overflows, e.g.:
+-     *
+-     *   dst = malloc(strnlen16to8(utf16,len)+1)
+-     *
+-     * Due to this, the following code will try to detect
+-     * overflows, and never return more than (SIZE_MAX-1)
+-     * when it detects one. A careless user will try to malloc
+-     * SIZE_MAX bytes, which will return NULL which can at least
+-     * be detected appropriately.
+-     *
+-     * As far as I know, this function is only used by strndup16(),
+-     * but better be safe than sorry.
+-     */
+-
+-    /* Fast path for the usual case where 3*len is < SIZE_MAX-1.
+-     */
+-    if (len < (SIZE_MAX-1)/3) {
+-        while (len != 0) {
+-            len--;
+-            unsigned int uic = *utf16Str++;
+-
+-            if (uic > 0x07ff)
+-                utf8Len += 3;
+-            else if (uic > 0x7f || uic == 0)
+-                utf8Len += 2;
+-            else
+-                utf8Len++;
+-        }
+-        return utf8Len;
+-    }
+-
+-    /* The slower but paranoid version */
+-    while (len != 0) {
+-        len--;
+-        unsigned int  uic     = *utf16Str++;
+-        size_t        utf8Cur = utf8Len;
+-
+-        if (uic > 0x07ff)
+-            utf8Len += 3;
+-        else if (uic > 0x7f || uic == 0)
+-            utf8Len += 2;
+-        else
+-            utf8Len++;
+-
+-        if (utf8Len < utf8Cur) /* overflow detected */
+-            return SIZE_MAX-1;
+-    }
+-
+-    /* don't return SIZE_MAX to avoid common user bug */
+-    if (utf8Len == SIZE_MAX)
+-        utf8Len = SIZE_MAX-1;
+-
+-    return utf8Len;
+-}
+-
+-
+-/**
+- * Convert a Java-Style UTF-16 string + length to a JNI-Style UTF-8 string.
+- *
+- * This basically means: embedded \0's in the UTF-16 string are encoded
+- * as "0xc0 0x80"
+- *
+- * Make sure you allocate "utf8Str" with the result of strlen16to8() + 1,
+- * not just "len".
+- *
+- * Please note, a terminated \0 is always added, so your result will always
+- * be "strlen16to8() + 1" bytes long.
+- */
+-extern char* strncpy16to8(char* utf8Str, const char16_t* utf16Str, size_t len)
+-{
+-    char* utf8cur = utf8Str;
+-
+-    /* Note on overflows: We assume the user did check the result of
+-     * strnlen16to8() properly or at a minimum checked the result of
+-     * its malloc(SIZE_MAX) in case of overflow.
+-     */
+-    while (len != 0) {
+-        len--;
+-        unsigned int uic = *utf16Str++;
+-
+-        if (uic > 0x07ff) {
+-            *utf8cur++ = (uic >> 12) | 0xe0;
+-            *utf8cur++ = ((uic >> 6) & 0x3f) | 0x80;
+-            *utf8cur++ = (uic & 0x3f) | 0x80;
+-        } else if (uic > 0x7f || uic == 0) {
+-            *utf8cur++ = (uic >> 6) | 0xc0;
+-            *utf8cur++ = (uic & 0x3f) | 0x80;
+-        } else {
+-            *utf8cur++ = uic;
+-
+-            if (uic == 0) {
+-                break;
+-            }
+-        }
+-    }
+-
+-   *utf8cur = '\0';
+-
+-   return utf8Str;
+-}
+-
+-/**
+- * Convert a UTF-16 string to UTF-8.
+- *
+- */
+-char * strndup16to8 (const char16_t* s, size_t n)
+-{
+-    if (s == NULL) {
+-        return NULL;
+-    }
+-
+-    size_t len = strnlen16to8(s, n);
+-
+-    /* We are paranoid, and we check for SIZE_MAX-1
+-     * too since it is an overflow value for our
+-     * strnlen16to8 implementation.
+-     */
+-    if (len >= SIZE_MAX-1)
+-        return NULL;
+-
+-    char* ret = static_cast<char*>(malloc(len + 1));
+-    if (ret == NULL)
+-        return NULL;
+-
+-    strncpy16to8 (ret, s, n);
+-
+-    return ret;
+-}
+diff --git a/shims/libcutils/strdup8to16.cpp b/shims/libcutils/strdup8to16.cpp
+deleted file mode 100644
+index 075b8fe..0000000
+--- a/shims/libcutils/strdup8to16.cpp
++++ /dev/null
+@@ -1,215 +0,0 @@
+-/* libs/cutils/strdup8to16.c
+-**
+-** Copyright 2006, The Android Open Source Project
+-**
+-** Licensed under the Apache License, Version 2.0 (the "License"); 
+-** you may not use this file except in compliance with the License. 
+-** You may obtain a copy of the License at 
+-**
+-**     http://www.apache.org/licenses/LICENSE-2.0 
+-**
+-** Unless required by applicable law or agreed to in writing, software 
+-** distributed under the License is distributed on an "AS IS" BASIS, 
+-** WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. 
+-** See the License for the specific language governing permissions and 
+-** limitations under the License.
+-*/
+-
+-#include "jstring.h"
+-
+-#include <assert.h>
+-#include <limits.h>
+-#include <stdlib.h>
+-
+-/* See http://www.unicode.org/reports/tr22/ for discussion
+- * on invalid sequences
+- */
+-
+-#define UTF16_REPLACEMENT_CHAR 0xfffd
+-
+-/* Clever trick from Dianne that returns 1-4 depending on leading bit sequence*/
+-#define UTF8_SEQ_LENGTH(ch) (((0xe5000000 >> (((ch) >> 3) & 0x1e)) & 3) + 1)
+-
+-/* note: macro expands to multiple lines */
+-#define UTF8_SHIFT_AND_MASK(unicode, byte)  \
+-            (unicode)<<=6; (unicode) |= (0x3f & (byte));
+-
+-#define UNICODE_UPPER_LIMIT 0x10fffd    
+-
+-/**
+- * out_len is an out parameter (which may not be null) containing the
+- * length of the UTF-16 string (which may contain embedded \0's)
+- */
+-
+-extern char16_t * strdup8to16 (const char* s, size_t *out_len)
+-{
+-    char16_t *ret;
+-    size_t len;
+-
+-    if (s == NULL) return NULL;
+-
+-    len = strlen8to16(s);
+-
+-    // fail on overflow
+-    if (len && SIZE_MAX/len < sizeof(char16_t))
+-        return NULL;
+-
+-    // no plus-one here. UTF-16 strings are not null terminated
+-    ret = (char16_t *) malloc (sizeof(char16_t) * len);
+-
+-    return strcpy8to16 (ret, s, out_len);
+-}
+-
+-/**
+- * Like "strlen", but for strings encoded with Java's modified UTF-8.
+- *
+- * The value returned is the number of UTF-16 characters required
+- * to represent this string.
+- */
+-extern size_t strlen8to16 (const char* utf8Str)
+-{
+-    size_t len = 0;
+-    int ic;
+-    int expected = 0;
+-
+-    while ((ic = *utf8Str++) != '\0') {
+-        /* bytes that start 0? or 11 are lead bytes and count as characters.*/
+-        /* bytes that start 10 are extention bytes and are not counted */
+-         
+-        if ((ic & 0xc0) == 0x80) {
+-            /* count the 0x80 extention bytes. if we have more than
+-             * expected, then start counting them because strcpy8to16
+-             * will insert UTF16_REPLACEMENT_CHAR's
+-             */
+-            expected--;
+-            if (expected < 0) {
+-                len++;
+-            }
+-        } else {
+-            len++;
+-            expected = UTF8_SEQ_LENGTH(ic) - 1;
+-
+-            /* this will result in a surrogate pair */
+-            if (expected == 3) {
+-                len++;
+-            }
+-        }
+-    }
+-
+-    return len;
+-}
+-
+-
+-
+-/*
+- * Retrieve the next UTF-32 character from a UTF-8 string.
+- *
+- * Stops at inner \0's
+- *
+- * Returns UTF16_REPLACEMENT_CHAR if an invalid sequence is encountered
+- *
+- * Advances "*pUtf8Ptr" to the start of the next character.
+- */
+-static inline uint32_t getUtf32FromUtf8(const char** pUtf8Ptr)
+-{
+-    uint32_t ret;
+-    int seq_len;
+-    int i;
+-
+-    /* Mask for leader byte for lengths 1, 2, 3, and 4 respectively*/
+-    static const unsigned char leaderMask[4] = {0xff, 0x1f, 0x0f, 0x07};
+-
+-    /* Bytes that start with bits "10" are not leading characters. */
+-    if (((**pUtf8Ptr) & 0xc0) == 0x80) {
+-        (*pUtf8Ptr)++;
+-        return UTF16_REPLACEMENT_CHAR;
+-    }
+-
+-    /* note we tolerate invalid leader 11111xxx here */    
+-    seq_len = UTF8_SEQ_LENGTH(**pUtf8Ptr);
+-
+-    ret = (**pUtf8Ptr) & leaderMask [seq_len - 1];
+-
+-    if (**pUtf8Ptr == '\0') return ret;
+-
+-    (*pUtf8Ptr)++;
+-    for (i = 1; i < seq_len ; i++, (*pUtf8Ptr)++) {
+-        if ((**pUtf8Ptr) == '\0') return UTF16_REPLACEMENT_CHAR;
+-        if (((**pUtf8Ptr) & 0xc0) != 0x80) return UTF16_REPLACEMENT_CHAR;
+-
+-        UTF8_SHIFT_AND_MASK(ret, **pUtf8Ptr);
+-    }
+-
+-    return ret;
+-}
+-
+-
+-/**
+- * out_len is an out parameter (which may not be null) containing the
+- * length of the UTF-16 string (which may contain embedded \0's)
+- */
+-
+-extern char16_t * strcpy8to16 (char16_t *utf16Str, const char*utf8Str, 
+-                                       size_t *out_len)
+-{   
+-    char16_t *dest = utf16Str;
+-
+-    while (*utf8Str != '\0') {
+-        uint32_t ret;
+-
+-        ret = getUtf32FromUtf8(&utf8Str);
+-
+-        if (ret <= 0xffff) {
+-            *dest++ = (char16_t) ret;
+-        } else if (ret <= UNICODE_UPPER_LIMIT)  {
+-            /* Create surrogate pairs */
+-            /* See http://en.wikipedia.org/wiki/UTF-16/UCS-2#Method_for_code_points_in_Plane_1.2C_Plane_2 */
+-
+-            *dest++ = 0xd800 | ((ret - 0x10000) >> 10);
+-            *dest++ = 0xdc00 | ((ret - 0x10000) &  0x3ff);
+-        } else {
+-            *dest++ = UTF16_REPLACEMENT_CHAR;
+-        }
+-    }
+-
+-    *out_len = dest - utf16Str;
+-
+-    return utf16Str;
+-}
+-
+-/**
+- * length is the number of characters in the UTF-8 string.
+- * out_len is an out parameter (which may not be null) containing the
+- * length of the UTF-16 string (which may contain embedded \0's)
+- */
+-
+-extern char16_t * strcpylen8to16 (char16_t *utf16Str, const char*utf8Str,
+-                                       int length, size_t *out_len)
+-{
+-    /* TODO: Share more of this code with the method above. Only 2 lines changed. */
+-    
+-    char16_t *dest = utf16Str;
+-
+-    const char *end = utf8Str + length; /* This line */
+-    while (utf8Str < end) {             /* and this line changed. */
+-        uint32_t ret;
+-
+-        ret = getUtf32FromUtf8(&utf8Str);
+-
+-        if (ret <= 0xffff) {
+-            *dest++ = (char16_t) ret;
+-        } else if (ret <= UNICODE_UPPER_LIMIT)  {
+-            /* Create surrogate pairs */
+-            /* See http://en.wikipedia.org/wiki/UTF-16/UCS-2#Method_for_code_points_in_Plane_1.2C_Plane_2 */
+-
+-            *dest++ = 0xd800 | ((ret - 0x10000) >> 10);
+-            *dest++ = 0xdc00 | ((ret - 0x10000) &  0x3ff);
+-        } else {
+-            *dest++ = UTF16_REPLACEMENT_CHAR;
+-        }
+-    }
+-
+-    *out_len = dest - utf16Str;
+-
+-    return utf16Str;
+-}
+-- 
+2.47.3
+

@@ -1,0 +1,396 @@
+From f1830f0ff686d26bf002d1ee49fa12bae1049eae Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 09:28:27 +0800
+Subject: [PATCH 2/4] trhpltexx: fix eBPF backport build on 3.10.27 Exynos base
+
+- take apq8084 bpf versions of mm/percpu{,-vm}.c and net/core/filter.c
+  (percpu gfp allocator + sk_filter_trim_cap the backport depends on)
+- drop msm-only boot_reason/cold_boot sysctls pulled in by -X theirs
+- skbuff: keep 3.10 local_df name; dedupe sysctl 'one'
+- add offsetofend, U32_MAX & co, PTR_ERR_OR_ZERO, static_key_{en,dis}able
+- sock: add sk_uid + sock_net_uid (upstream 86741ec25462), sk_fullsock
+- arm bpf jit: include asm/opcodes.h; no-op set_memory_ro/rw without
+  DEBUG_RODATA (TIMA/RKP kernel)
+- bpf inode: include linux/security.h
+---
+ arch/arm/net/bpf_jit_32.c  | 12 ++++++++++++
+ include/linux/err.h        | 11 +++++++++++
+ include/linux/jump_label.h | 21 +++++++++++++++++++++
+ include/linux/kernel.h     | 16 ++++++++++++++++
+ include/linux/skbuff.h     |  2 +-
+ include/linux/stddef.h     |  9 +++++++++
+ include/linux/vfio.h       |  4 +++-
+ include/net/sock.h         | 13 +++++++++++++
+ kernel/bpf/inode.c         |  1 +
+ kernel/sysctl.c            | 17 -----------------
+ mm/percpu-vm.c             | 22 ++++++++++++++++------
+ mm/percpu.c                |  2 +-
+ net/core/filter.c          |  8 ++++----
+ net/core/sock.c            |  5 ++++-
+ net/core/sysctl_net_core.c |  1 -
+ 15 files changed, 112 insertions(+), 32 deletions(-)
+
+diff --git a/arch/arm/net/bpf_jit_32.c b/arch/arm/net/bpf_jit_32.c
+index 9c795789036..28782bdc5e7 100644
+--- a/arch/arm/net/bpf_jit_32.c
++++ b/arch/arm/net/bpf_jit_32.c
+@@ -20,6 +20,18 @@
+ #include <linux/if_vlan.h>
+ 
+ #include <asm/cacheflush.h>
++#include <asm/opcodes.h>
++#include <asm/rodata.h>
++
++#ifndef CONFIG_DEBUG_RODATA
++/*
++ * LOS20 n910u: this 3.10 Exynos kernel only provides set_memory_ro/rw with
++ * CONFIG_DEBUG_RODATA (off; TIMA/RKP). Keep JIT images RW like the original
++ * classic-BPF ARM JIT did instead of touching page tables under RKP.
++ */
++static inline int set_memory_ro(unsigned long addr, int numpages) { return 0; }
++static inline int set_memory_rw(unsigned long addr, int numpages) { return 0; }
++#endif
+ #include <asm/hwcap.h>
+ 
+ #include "bpf_jit_32.h"
+diff --git a/include/linux/err.h b/include/linux/err.h
+index f2edce25a76..c0b275f1f25 100644
+--- a/include/linux/err.h
++++ b/include/linux/err.h
+@@ -39,6 +39,17 @@ static inline long __must_check IS_ERR_OR_NULL(const void *ptr)
+ 	return !ptr || IS_ERR_VALUE((unsigned long)ptr);
+ }
+ 
++#ifndef PTR_ERR_OR_ZERO
++static inline int __must_check PTR_ERR_OR_ZERO(__force const void *ptr)
++{
++	if (IS_ERR(ptr))
++		return PTR_ERR(ptr);
++	else
++		return 0;
++}
++#define PTR_ERR_OR_ZERO PTR_ERR_OR_ZERO
++#endif
++
+ /**
+  * ERR_CAST - Explicitly cast an error-valued pointer to another pointer type
+  * @ptr: The pointer to cast.
+diff --git a/include/linux/jump_label.h b/include/linux/jump_label.h
+index 0976fc46d1e..1c80afae008 100644
+--- a/include/linux/jump_label.h
++++ b/include/linux/jump_label.h
+@@ -208,4 +208,25 @@ static inline bool static_key_enabled(struct static_key *key)
+ 	return (atomic_read(&key->enabled) > 0);
+ }
+ 
++/* backported from upstream 4.3 (12f1a0f987b) for the eBPF backport */
++static inline void static_key_enable(struct static_key *key)
++{
++	int count = atomic_read(&key->enabled);
++
++	WARN_ON_ONCE(count < 0 || count > 1);
++
++	if (!count)
++		static_key_slow_inc(key);
++}
++
++static inline void static_key_disable(struct static_key *key)
++{
++	int count = atomic_read(&key->enabled);
++
++	WARN_ON_ONCE(count < 0 || count > 1);
++
++	if (count)
++		static_key_slow_dec(key);
++}
++
+ #endif	/* _LINUX_JUMP_LABEL_H */
+diff --git a/include/linux/kernel.h b/include/linux/kernel.h
+index eabc56d0f82..05c8d94c54b 100644
+--- a/include/linux/kernel.h
++++ b/include/linux/kernel.h
+@@ -27,6 +27,22 @@
+ #define LLONG_MAX	((long long)(~0ULL>>1))
+ #define LLONG_MIN	(-LLONG_MAX - 1)
+ #define ULLONG_MAX	(~0ULL)
++
++/* backported from upstream 3.14 (eBPF backport needs these) */
++#ifndef U8_MAX
++#define U8_MAX		((u8)~0U)
++#define S8_MAX		((s8)(U8_MAX>>1))
++#define S8_MIN		((s8)(-S8_MAX - 1))
++#define U16_MAX		((u16)~0U)
++#define S16_MAX		((s16)(U16_MAX>>1))
++#define S16_MIN		((s16)(-S16_MAX - 1))
++#define U32_MAX		((u32)~0U)
++#define S32_MAX		((s32)(U32_MAX>>1))
++#define S32_MIN		((s32)(-S32_MAX - 1))
++#define U64_MAX		((u64)~0ULL)
++#define S64_MAX		((s64)(U64_MAX>>1))
++#define S64_MIN		((s64)(-S64_MAX - 1))
++#endif
+ #define SIZE_MAX	(~(size_t)0)
+ 
+ #define STACK_MAGIC	0xdeadbeef
+diff --git a/include/linux/skbuff.h b/include/linux/skbuff.h
+index dec643320a1..e52500e2734 100644
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -458,7 +458,7 @@ struct sk_buff {
+ 
+         __u8                    __cloned_offset[0];
+ 	__u8			cloned:1,
+-				ignore_df:1,
++				local_df:1,
+ 				ip_summed:2,
+ 				nohdr:1,
+ 				nfctinfo:3;
+diff --git a/include/linux/stddef.h b/include/linux/stddef.h
+index f4aec0e75c3..fd96156bb32 100644
+--- a/include/linux/stddef.h
++++ b/include/linux/stddef.h
+@@ -18,4 +18,13 @@ enum {
+ #else
+ #define offsetof(TYPE, MEMBER) ((size_t) &((TYPE *)0)->MEMBER)
+ #endif
++
++/**
++ * offsetofend(TYPE, MEMBER) - offset of the end of MEMBER in TYPE
++ * (backported from upstream 4.1 for the eBPF verifier)
++ */
++#ifndef offsetofend
++#define offsetofend(TYPE, MEMBER) \
++	(offsetof(TYPE, MEMBER)	+ sizeof(((TYPE *)0)->MEMBER))
++#endif
+ #endif
+diff --git a/include/linux/vfio.h b/include/linux/vfio.h
+index ac8d488e437..f753156dca0 100644
+--- a/include/linux/vfio.h
++++ b/include/linux/vfio.h
+@@ -86,8 +86,10 @@ extern void vfio_unregister_iommu_driver(
+  * from user space.  This allows us to easily determine if the provided
+  * structure is sized to include various fields.
+  */
++#ifndef offsetofend
+ #define offsetofend(TYPE, MEMBER) ({				\
+ 	TYPE tmp;						\
+-	offsetof(TYPE, MEMBER) + sizeof(tmp.MEMBER); })		\
++	offsetof(TYPE, MEMBER) + sizeof(tmp.MEMBER); })
++#endif
+ 
+ #endif /* VFIO_H */
+diff --git a/include/net/sock.h b/include/net/sock.h
+index 330dd7f455f..4b64406e576 100644
+--- a/include/net/sock.h
++++ b/include/net/sock.h
+@@ -77,6 +77,7 @@
+ 
+ #include <linux/atomic.h>
+ #include <net/dst.h>
++#include <net/tcp_states.h>
+ #include <net/checksum.h>
+ 
+ struct cgroup;
+@@ -407,6 +408,7 @@ struct sock {
+ 	void			*sk_security;
+ #endif
+ 	__u32			sk_mark;
++	kuid_t			sk_uid;
+ 	u32			sk_classid;
+ 	struct cgroup           *skcg;
+ 	struct cg_proto		*sk_cgrp;
+@@ -2234,6 +2236,17 @@ static inline struct sock *skb_steal_sock(struct sk_buff *skb)
+ 	return NULL;
+ }
+ 
++/* backported: upstream 1d0ab253872c (sk_fullsock), 86741ec25462 (sk_uid) */
++static inline bool sk_fullsock(const struct sock *sk)
++{
++	return (1 << sk->sk_state) & ~(TCPF_TIME_WAIT);
++}
++
++static inline kuid_t sock_net_uid(const struct net *net, const struct sock *sk)
++{
++	return sk ? sk->sk_uid : make_kuid(net->user_ns, 0);
++}
++
+ extern void sock_enable_timestamp(struct sock *sk, int flag);
+ extern int sock_get_timestamp(struct sock *, struct timeval __user *);
+ extern int sock_get_timestampns(struct sock *, struct timespec __user *);
+diff --git a/kernel/bpf/inode.c b/kernel/bpf/inode.c
+index 3af814a3aa7..d6d7e94de67 100644
+--- a/kernel/bpf/inode.c
++++ b/kernel/bpf/inode.c
+@@ -18,6 +18,7 @@
+ #include <linux/namei.h>
+ #include <linux/fs.h>
+ #include <linux/kdev_t.h>
++#include <linux/security.h>
+ #include <linux/filter.h>
+ #include <linux/bpf.h>
+ 
+diff --git a/kernel/sysctl.c b/kernel/sysctl.c
+index af7d233e269..4859041d140 100644
+--- a/kernel/sysctl.c
++++ b/kernel/sysctl.c
+@@ -1081,23 +1081,6 @@ static struct ctl_table kern_table[] = {
+ 		.proc_handler	= proc_dointvec,
+ 	},
+ #endif
+-#if defined(CONFIG_ARM) || defined(CONFIG_ARM64)
+-	{
+-		.procname	= "boot_reason",
+-		.data		= &boot_reason,
+-		.maxlen		= sizeof(int),
+-		.mode		= 0444,
+-		.proc_handler	= proc_dointvec,
+-	},
+-
+-	{
+-		.procname	= "cold_boot",
+-		.data		= &cold_boot,
+-		.maxlen		= sizeof(int),
+-		.mode		= 0444,
+-		.proc_handler	= proc_dointvec,
+-	},
+-#endif
+ #ifdef CONFIG_BPF_SYSCALL
+ 	{
+ 		.procname	= "unprivileged_bpf_disabled",
+diff --git a/mm/percpu-vm.c b/mm/percpu-vm.c
+index 9a781cb95cd..538998a137d 100644
+--- a/mm/percpu-vm.c
++++ b/mm/percpu-vm.c
+@@ -83,7 +83,7 @@ static int pcpu_alloc_pages(struct pcpu_chunk *chunk,
+ 			    struct page **pages, int page_start, int page_end)
+ {
+ 	const gfp_t gfp = GFP_KERNEL | __GFP_HIGHMEM | __GFP_COLD;
+-	unsigned int cpu;
++	unsigned int cpu, tcpu;
+ 	int i;
+ 
+ 	for_each_possible_cpu(cpu) {
+@@ -91,14 +91,23 @@ static int pcpu_alloc_pages(struct pcpu_chunk *chunk,
+ 			struct page **pagep = &pages[pcpu_page_idx(cpu, i)];
+ 
+ 			*pagep = alloc_pages_node(cpu_to_node(cpu), gfp, 0);
+-			if (!*pagep) {
+-				pcpu_free_pages(chunk, pages, populated,
+-						page_start, page_end);
+-				return -ENOMEM;
+-			}
++			if (!*pagep)
++				goto err;
+ 		}
+ 	}
+ 	return 0;
++
++err:
++	while (--i >= page_start)
++		__free_page(pages[pcpu_page_idx(cpu, i)]);
++
++	for_each_possible_cpu(tcpu) {
++		if (tcpu == cpu)
++			break;
++		for (i = page_start; i < page_end; i++)
++			__free_page(pages[pcpu_page_idx(tcpu, i)]);
++	}
++	return -ENOMEM;
+ }
+ 
+ /**
+@@ -225,6 +234,7 @@ err:
+ 		__pcpu_unmap_pages(pcpu_chunk_addr(chunk, tcpu, page_start),
+ 				   page_end - page_start);
+ 	}
++	pcpu_post_unmap_tlb_flush(chunk, page_start, page_end);
+ 	return err;
+ }
+ 
+diff --git a/mm/percpu.c b/mm/percpu.c
+index cd7db93fca2..d4315681078 100644
+--- a/mm/percpu.c
++++ b/mm/percpu.c
+@@ -732,7 +732,7 @@ static struct pcpu_chunk *pcpu_alloc_chunk(void)
+ 	chunk->map = pcpu_mem_zalloc(PCPU_DFL_MAP_ALLOC *
+ 						sizeof(chunk->map[0]));
+ 	if (!chunk->map) {
+-		kfree(chunk);
++		pcpu_mem_free(chunk, pcpu_chunk_struct_size);
+ 		return NULL;
+ 	}
+ 
+diff --git a/net/core/filter.c b/net/core/filter.c
+index 1596c06c37a..55519edb725 100644
+--- a/net/core/filter.c
++++ b/net/core/filter.c
+@@ -42,7 +42,6 @@
+ #include <asm/uaccess.h>
+ #include <asm/unaligned.h>
+ #include <linux/filter.h>
+-#include <linux/reciprocal_div.h>
+ #include <linux/ratelimit.h>
+ #include <linux/seccomp.h>
+ #include <linux/if_vlan.h>
+@@ -52,9 +51,10 @@
+ #include <net/dst.h>
+ 
+ /**
+- *	sk_filter - run a packet through a socket filter
++ *	sk_filter_trim_cap - run a packet through a socket filter
+  *	@sk: sock associated with &sk_buff
+  *	@skb: buffer to filter
++ *	@cap: limit on how short the eBPF program may trim the packet
+  *
+  * Run the eBPF program and then cut skb->data to correct size returned by
+  * the program. If pkt_len is 0 we toss packet. If skb->len is smaller
+@@ -63,7 +63,7 @@
+  * be accepted or -EPERM if the packet should be tossed.
+  *
+  */
+-int sk_filter(struct sock *sk, struct sk_buff *skb)
++int sk_filter_trim_cap(struct sock *sk, struct sk_buff *skb, unsigned int cap)
+ {
+ 	int err;
+ 	struct sk_filter *filter;
+@@ -99,7 +99,7 @@ int sk_filter(struct sock *sk, struct sk_buff *skb)
+ 
+ 	return err;
+ }
+-EXPORT_SYMBOL(sk_filter);
++EXPORT_SYMBOL(sk_filter_trim_cap);
+ 
+ BPF_CALL_1(__skb_get_pay_offset, struct sk_buff *, skb)
+ {
+diff --git a/net/core/sock.c b/net/core/sock.c
+index 6ffd803af17..fd7b69c74e6 100644
+--- a/net/core/sock.c
++++ b/net/core/sock.c
+@@ -2295,8 +2295,11 @@ void sock_init_data(struct socket *sock, struct sock *sk)
+ 		sk->sk_type	=	sock->type;
+ 		sk->sk_wq	=	sock->wq;
+ 		sock->sk	=	sk;
+-	} else
++		sk->sk_uid	=	SOCK_INODE(sock)->i_uid;
++	} else {
+ 		sk->sk_wq	=	NULL;
++		sk->sk_uid	=	make_kuid(sock_net(sk)->user_ns, 0);
++	}
+ 
+ 	spin_lock_init(&sk->sk_dst_lock);
+ 	rwlock_init(&sk->sk_callback_lock);
+diff --git a/net/core/sysctl_net_core.c b/net/core/sysctl_net_core.c
+index bbb4f7baeb2..729d299f59c 100644
+--- a/net/core/sysctl_net_core.c
++++ b/net/core/sysctl_net_core.c
+@@ -21,7 +21,6 @@
+ #include <net/net_ratelimit.h>
+ 
+ static int zero = 0;
+-static int one = 1;
+ static int ushort_max = USHRT_MAX;
+ static int one __maybe_unused = 1;
+ static int two __maybe_unused = 2;
+-- 
+2.47.3
+

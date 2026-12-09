@@ -1,0 +1,100 @@
+From 589bfd08194a4e2736f3096caae8f295fdb93474 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 10:02:22 +0800
+Subject: [PATCH 4/8] trelte-common: LOS20: build fixes (voice ALL_SCO case,
+ ELF copy files) + low-risk optimizations
+
+- zram 75% (~2.2G) -> 1 GiB
+- fstab: drop encryptable=footer (FDE removed in Android 13; data stays unencrypted)
+- lmkd minfree-levels/kill-heaviest, dex2oat 4 threads, logd 256K
+- dexpreopt: system_server speed-profile, SystemUI/Settings/Trebuchet speed
+---
+ BoardConfigCommon.mk            |  3 +++
+ audio/voice.c                   |  1 -
+ device-common.mk                |  5 +++++
+ rootdir/etc/fstab.universal5433 |  6 +++---
+ system.prop                     | 12 ++++++++++++
+ 5 files changed, 23 insertions(+), 4 deletions(-)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 545767d..d445d73 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -318,3 +318,6 @@ PRODUCT_SOONG_NAMESPACES += $(LOCAL_PATH) hardware/samsung
+ ifeq ($(N910U_SELINUX_PERMISSIVE),true)
+ BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive
+ endif
++
++# LOS20: blobs are still copied via PRODUCT_COPY_FILES (find-vendor-blobs)
++BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
+diff --git a/audio/voice.c b/audio/voice.c
+index 6d5e613..e239298 100644
+--- a/audio/voice.c
++++ b/audio/voice.c
+@@ -343,7 +343,6 @@ void set_voice_session_volume(struct voice_session *session, float volume)
+         case AUDIO_DEVICE_OUT_BLUETOOTH_SCO:
+         case AUDIO_DEVICE_OUT_BLUETOOTH_SCO_HEADSET:
+         case AUDIO_DEVICE_OUT_BLUETOOTH_SCO_CARKIT:
+-        case AUDIO_DEVICE_OUT_ALL_SCO:
+             sound_type = SOUND_TYPE_BTVOICE;
+             break;
+         default:
+diff --git a/device-common.mk b/device-common.mk
+index cf4e46b..6ca8947 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -399,3 +399,8 @@ $(call inherit-product, hardware/samsung_slsi/exynos5433/exynos5433.mk)
+ # Vendor
+ $(call inherit-product, vendor/samsung/trelte-common/trelte-common-vendor.mk)
+ 
++
++# LOS20 n910u port: dexpreopt tuning (revert = delete this block)
++PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed-profile
++PRODUCT_DEXPREOPT_SPEED_APPS += SystemUI Settings TrebuchetQuickStep
++PRODUCT_ALWAYS_PREOPT_EXTRACTED_APK := true
+diff --git a/rootdir/etc/fstab.universal5433 b/rootdir/etc/fstab.universal5433
+index aa31307..2281da4 100644
+--- a/rootdir/etc/fstab.universal5433
++++ b/rootdir/etc/fstab.universal5433
+@@ -9,15 +9,15 @@
+ /dev/block/platform/15540000.dwmmc0/by-name/SYSTEM			/system		ext4	ro,noatime,barrier=1,discard																recoveryonly
+ /dev/block/platform/15540000.dwmmc0/by-name/EFS				/efs		ext4	nosuid,nodev,noatime,noauto_da_alloc,discard,journal_async_commit,data=ordered,errors=panic	wait,check
+ /dev/block/platform/15540000.dwmmc0/by-name/CACHE			/cache		ext4	noatime,nosuid,nodev,discard,noauto_da_alloc,journal_async_commit,errors=panic				wait,check
+-/dev/block/platform/15540000.dwmmc0/by-name/USERDATA		/data		ext4	noatime,nosuid,nodev,discard,noauto_da_alloc,journal_async_commit,errors=panic				wait,check,encryptable=footer,length=-16384,reservedsize=128M
++/dev/block/platform/15540000.dwmmc0/by-name/USERDATA		/data		ext4	noatime,nosuid,nodev,discard,noauto_da_alloc,journal_async_commit,errors=panic				wait,check,length=-16384,reservedsize=128M
+ 
+ # Updater service
+ /dev/block/platform/15540000.dwmmc0/by-name/OTA				/misc		emmc	defaults																					defaults
+ 
+ # VOLD
+ /dev/block/platform/15540000.dwmmc0/by-name/HIDDEN			/preload	ext4	default																						voldmanaged=preload:auto
+-/devices/15560000.dwmmc2/mmc_host/mmc1*						auto 		auto	defaults																					voldmanaged=sdcard:auto,encryptable=userdata
++/devices/15560000.dwmmc2/mmc_host/mmc1*						auto 		auto	defaults																					voldmanaged=sdcard:auto
+ /devices/15400000.usb/15400000.dwc3/xhci-hcd.4.auto/usb*	auto		auto	defaults																					voldmanaged=usb:auto
+ 
+-/dev/block/zram0                                      none             swap    defaults,discard                                                                    zramsize=75%,max_comp_streams=8,swapprio=10,notrim
++/dev/block/zram0                                      none             swap    defaults,discard                                                                    zramsize=1073741824,max_comp_streams=8,swapprio=10,notrim
+ 
+diff --git a/system.prop b/system.prop
+index 4ef5307..0b62209 100755
+--- a/system.prop
++++ b/system.prop
+@@ -50,3 +50,15 @@ ro.oem_unlock_supported=false
+ # LMKD
+ ro.lmk.use_psi=false
+ 
++
++# --- LOS20 n910u port optimizations (low risk; revert = delete this block) ---
++# lmkd: kernel still has the in-kernel lowmemorykiller (lmkd drives its minfree);
++# these only matter if lmkd falls back to userspace kills (no PSI on 3.10)
++ro.lmk.use_minfree_levels=true
++ro.lmk.kill_heaviest_task=true
++# dex2oat: use 4 of 8 cores so the phone stays responsive while optimizing
++dalvik.vm.dex2oat-threads=4
++dalvik.vm.boot-dex2oat-threads=4
++# reduced logging: smaller logd ring buffers (userdebug default is bigger)
++ro.logd.size=262144
++# --- end LOS20 n910u port optimizations ---
+-- 
+2.47.3
+

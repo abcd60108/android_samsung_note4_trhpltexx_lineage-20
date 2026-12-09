@@ -1,0 +1,25 @@
+From d22a9f3f010ac3ad1f999b59b204f4eb9e0c7462 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 12:33:42 +0800
+Subject: [PATCH 8/8] trelte-common: drop mqanelements (device sets 5; A13
+ rejects conflicting dup props)
+
+---
+ system.prop | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/system.prop b/system.prop
+index 0b62209..217cd22 100755
+--- a/system.prop
++++ b/system.prop
+@@ -25,7 +25,6 @@ debug.hwc.winupdate=1
+ # Radio
+ telephony.lteOnCdmaDevice=0
+ persist.radio.sib16_support=0
+-ro.ril.telephony.mqanelements=6
+ ro.use_data_netmgrd=false
+ persist.data.netmgrd.qos.enable=false
+ ro.ril.hsxpa=1
+-- 
+2.47.3
+

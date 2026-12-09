@@ -1,0 +1,26 @@
+From 62495a0d3db348548993fb3025261a91a5b68d78 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 10:02:22 +0800
+Subject: [PATCH] mobicore: GP client: copy 8-byte TCI header without trailing
+ NUL (fortify error)
+
+---
+ mobicore/daemon/ClientLib/GP/tee_client_api.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/mobicore/daemon/ClientLib/GP/tee_client_api.cpp b/mobicore/daemon/ClientLib/GP/tee_client_api.cpp
+index bfef92a..9685b33 100644
+--- a/mobicore/daemon/ClientLib/GP/tee_client_api.cpp
++++ b/mobicore/daemon/ClientLib/GP/tee_client_api.cpp
+@@ -236,7 +236,7 @@ static TEEC_Result _TEEC_SetupOperation(
+     }
+ 
+     //Copy version indicator field
+-    strcpy(tci->header, "TCIGP000");
++    memcpy(tci->header, "TCIGP000", sizeof(tci->header)); // was strcpy (wrote NUL past header)
+ 
+     // Fill in invalid values for secure world to overwrite
+     tci->returnStatus = 0;
+-- 
+2.47.3
+

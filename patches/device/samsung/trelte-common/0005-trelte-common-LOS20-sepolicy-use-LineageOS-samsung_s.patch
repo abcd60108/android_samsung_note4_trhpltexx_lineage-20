@@ -1,0 +1,194 @@
+From 30b62c2dc75a7042f99df1d615b2dde1a15486d1 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 10:04:19 +0800
+Subject: [PATCH 5/8] trelte-common: LOS20 sepolicy: use LineageOS samsung_slsi
+ policy (mobicore) + device policy; vendor blob/HAL domains scoped permissive
+
+---
+ BoardConfigCommon.mk                    |  7 ++-
+ sepolicy-los20/vendor/device.te         | 26 ++++++++++
+ sepolicy-los20/vendor/file_contexts     | 63 +++++++++++++++++++++++++
+ sepolicy-los20/vendor/permissive.te     | 37 +++++++++++++++
+ sepolicy-los20/vendor/property_contexts |  5 ++
+ 5 files changed, 136 insertions(+), 2 deletions(-)
+ create mode 100644 sepolicy-los20/vendor/device.te
+ create mode 100644 sepolicy-los20/vendor/file_contexts
+ create mode 100644 sepolicy-los20/vendor/permissive.te
+ create mode 100644 sepolicy-los20/vendor/property_contexts
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index d445d73..af22cf1 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -258,8 +258,11 @@ endif
+ BOARD_USE_ALP_AUDIO := true
+ BOARD_USE_SEIREN_AUDIO := true
+ 
+-# SELinux
+-#BOARD_SEPOLICY_DIRS += $(LOCAL_PATH)/sepolicy
++# SELinux (LOS20 n910u: LineageOS slsi policy + device policy; old Oreo
++# policy in sepolicy/ is kept for reference only)
++BOARD_SEPOLICY_TEE_FLAVOR := mobicore
++include device/samsung_slsi/sepolicy/sepolicy.mk
++BOARD_VENDOR_SEPOLICY_DIRS += $(LOCAL_PATH)/sepolicy-los20/vendor
+ SELINUX_IGNORE_NEVERALLOWS := true
+ 
+ # Sensors
+diff --git a/sepolicy-los20/vendor/device.te b/sepolicy-los20/vendor/device.te
+new file mode 100644
+index 0000000..b44a73d
+--- /dev/null
++++ b/sepolicy-los20/vendor/device.te
+@@ -0,0 +1,26 @@
++# LOS20 n910u: legacy Samsung blob daemons. Each gets its own domain so the
++# rest of the system stays ENFORCING; the blob domains are permissive because
++# their exact needs cannot be verified without the phone (logged, not denied).
++type modemloader, domain;
++type modemloader_exec, exec_type, vendor_file_type, file_type;
++init_daemon_domain(modemloader)
++
++type wifiloader, domain;
++type wifiloader_exec, exec_type, vendor_file_type, file_type;
++init_daemon_domain(wifiloader)
++
++type audioloader, domain;
++type audioloader_exec, exec_type, vendor_file_type, file_type;
++init_daemon_domain(audioloader)
++
++type sensorhubservice, domain;
++type sensorhubservice_exec, exec_type, vendor_file_type, file_type;
++init_daemon_domain(sensorhubservice)
++
++type vcs, domain;
++type vcs_exec, exec_type, vendor_file_type, file_type;
++init_daemon_domain(vcs)
++
++type lpm, domain;
++type lpm_exec, exec_type, vendor_file_type, file_type;
++init_daemon_domain(lpm)
+diff --git a/sepolicy-los20/vendor/file_contexts b/sepolicy-los20/vendor/file_contexts
+new file mode 100644
+index 0000000..f7865eb
+--- /dev/null
++++ b/sepolicy-los20/vendor/file_contexts
+@@ -0,0 +1,63 @@
++# LOS20 n910u (trhpltexx) device file contexts. On top of
++# device/samsung_slsi/sepolicy (LineageOS lineage-20, mobicore legacy).
++# Note: this 3.10 kernel has no genfs per-file labeling for sysfs, so sysfs
++# nodes are plain "sysfs" unless labelled through these file contexts.
++
++### Vendor executables
++/(vendor|system/vendor)/bin/hw/cbd                     u:object_r:cbd_exec:s0
++/(vendor|system/vendor)/bin/gpsd                       u:object_r:gpsd_exec:s0
++/(vendor|system/vendor)/bin/lhd                        u:object_r:lhd_exec:s0
++/(vendor|system/vendor)/bin/argosd                     u:object_r:argosd_exec:s0
++/(vendor|system/vendor)/bin/(hw/)?macloader            u:object_r:macloader_exec:s0
++/(vendor|system/vendor)/bin/(hw/)?modemloader          u:object_r:modemloader_exec:s0
++/(vendor|system/vendor)/bin/(hw/)?wifiloader           u:object_r:wifiloader_exec:s0
++/(vendor|system/vendor)/bin/(hw/)?Audioloader          u:object_r:audioloader_exec:s0
++/(vendor|system/vendor)/bin/sensorhubservice           u:object_r:sensorhubservice_exec:s0
++/(vendor|system/vendor)/bin/vcsFPService               u:object_r:vcs_exec:s0
++/(vendor|system/vendor)/bin/lpm                        u:object_r:lpm_exec:s0
++
++/(vendor|system/vendor)/bin/hw/android\.hardware\.sensors@1\.0-service\.universal5433   u:object_r:hal_sensors_default_exec:s0
++/(vendor|system/vendor)/bin/hw/android\.hardware\.gnss@1\.0-service\.universal5433      u:object_r:hal_gnss_default_exec:s0
++/(vendor|system/vendor)/bin/hw/android\.hardware\.power@1\.0-service\.universal5433     u:object_r:hal_power_default_exec:s0
++/(vendor|system/vendor)/bin/hw/android\.hardware\.ir@1\.0-service\.samsung              u:object_r:hal_ir_default_exec:s0
++/(vendor|system/vendor)/bin/hw/android\.hardware\.drm-service\.clearkey                 u:object_r:hal_drm_clearkey_exec:s0
++/(vendor|system/vendor)/bin/hw/vendor\.lineage\.livedisplay@2\.0-service\.samsung-universal5433  u:object_r:hal_lineage_livedisplay_sysfs_exec:s0
++
++### Devices
++/dev/mali[0-9]*              u:object_r:gpu_device:s0
++/dev/s5p-smem                u:object_r:video_device:s0
++/dev/v4l-subdev[0-9]*        u:object_r:video_device:s0
++/dev/m2m1shot_scaler[0-9]*   u:object_r:video_device:s0
++/dev/m2m1shot_jpeg           u:object_r:video_device:s0
++/dev/media[0-3]*             u:object_r:video_device:s0
++/dev/ttySAC0                 u:object_r:bt_device:s0
++/dev/ttySAC3                 u:object_r:bt_device:s0
++/dev/ttyBCM[0-9]*            u:object_r:bbd_device:s0
++/dev/umts.*                  u:object_r:vendor_radio_device:s0
++/dev/mipi-lli                u:object_r:vendor_radio_device:s0
++/dev/ehci_power              u:object_r:vendor_radio_device:s0
++/dev/validity(/.*)?          u:object_r:fp_sensor_device:s0
++/dev/vfsspi                  u:object_r:fp_sensor_device:s0
++/dev/ssp_sensorhub           u:object_r:ssp_device:s0
++/dev/batch_io                u:object_r:io_device:s0
++/dev/block/platform/15540000\.dwmmc0/by-name/HIDDEN   u:object_r:system_block_device:s0
++/dev/block/platform/15540000\.dwmmc0/by-name/OTA      u:object_r:misc_block_device:s0
++/dev/block/platform/15540000\.dwmmc0/by-name/SYSTEM   u:object_r:system_block_device:s0
++
++### EFS (mounted at /efs on this device)
++/efs(/.*)?                   u:object_r:efs_file:s0
++/efs/Battery(/.*)?           u:object_r:battery_efs_file:s0
++/efs/bluetooth(/.*)?         u:object_r:bluetooth_efs_file:s0
++/efs/cpk(/.*)?               u:object_r:cpk_efs_file:s0
++/efs/imei(/.*)?              u:object_r:imei_efs_file:s0
++/efs/nv_data\.bin(.*)        u:object_r:bin_nv_data_efs_file:s0
++/efs/\.nv_core\.bak(.*)      u:object_r:bin_nv_data_efs_file:s0
++/efs/prov(/.*)?              u:object_r:prov_efs_file:s0
++/efs/prov_data(/.*)?         u:object_r:prov_efs_file:s0
++/efs/FactoryApp(/.*)?        u:object_r:app_efs_file:s0
++/efs/sec_efs(/.*)?           u:object_r:sec_efs_file:s0
++/efs/wifi(/.*)?              u:object_r:wifi_efs_file:s0
++
++### Data
++/data/validity(/.*)?         u:object_r:biometrics_vendor_data_file:s0
++/data/misc/mcRegistry(/.*)?  u:object_r:mobicore_vendor_data_file:s0
+diff --git a/sepolicy-los20/vendor/permissive.te b/sepolicy-los20/vendor/permissive.te
+new file mode 100644
+index 0000000..355424e
+--- /dev/null
++++ b/sepolicy-los20/vendor/permissive.te
+@@ -0,0 +1,37 @@
++# LOS20 n910u: scoped permissive domains (vendor/hardware side only).
++# Android framework, apps, zygote, init, vold, netd, ... stay ENFORCING.
++# Reason: blob daemons + 18.1-era HALs whose sysfs/dev access patterns are
++# unknown, and this 3.10 kernel cannot genfs-label sysfs per path.
++# To tighten later: collect `adb logcat -b all | grep avc` and remove lines.
++permissive modemloader;
++permissive wifiloader;
++permissive audioloader;
++permissive sensorhubservice;
++permissive vcs;
++permissive lpm;
++permissive cbd;
++permissive rild;
++permissive gpsd;
++permissive lhd;
++permissive argosd;
++permissive macloader;
++permissive tee;
++permissive hal_audio_default;
++permissive hal_bluetooth_default;
++permissive hal_camera_default;
++permissive hal_fingerprint_default;
++permissive hal_gnss_default;
++permissive hal_graphics_allocator_default;
++permissive hal_graphics_composer_default;
++permissive hal_health_default;
++permissive hal_ir_default;
++permissive hal_light_default;
++permissive hal_power_default;
++permissive hal_sensors_default;
++permissive hal_wifi_default;
++permissive hal_wifi_supplicant_default;
++permissive hal_wifi_hostapd_default;
++permissive hal_lineage_livedisplay_sysfs;
++permissive hal_lineage_fastcharge_default;
++permissive hal_lineage_touch_default;
++permissive mediacodec;
+diff --git a/sepolicy-los20/vendor/property_contexts b/sepolicy-los20/vendor/property_contexts
+new file mode 100644
+index 0000000..3567154
+--- /dev/null
++++ b/sepolicy-los20/vendor/property_contexts
+@@ -0,0 +1,5 @@
++# LOS20 n910u
++ro.modemloader.done       u:object_r:vendor_radio_prop:s0
++hw.revision               u:object_r:vendor_radio_prop:s0
++ro.cbd.dt_revision        u:object_r:vendor_radio_prop:s0
++ril.cbd.dt_revision       u:object_r:vendor_radio_prop:s0
+-- 
+2.47.3
+

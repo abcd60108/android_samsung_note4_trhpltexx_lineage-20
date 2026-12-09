@@ -1,0 +1,84 @@
+From de47352b0b3734d73b3a8436bd3c16e16d1db253 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 09:04:14 +0800
+Subject: [PATCH 1/4] trhpltexx: LOS20 kernel prep
+
+- selinux: allow per-file labeling for bpffs (cf. upstream 4ca54d3d6d5a)
+- defconfig: enable eBPF/cgroup-bpf (backport from apq8084 'bpf' branch),
+  kernel version spoof 4.9.337, drop forced SELINUX_PERMISSIVE (cmdline decides)
+---
+ arch/arm/configs/lineage_trhpltexx_defconfig | 18 ++++++++++++++----
+ security/selinux/hooks.c                     |  3 ++-
+ 2 files changed, 16 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm/configs/lineage_trhpltexx_defconfig b/arch/arm/configs/lineage_trhpltexx_defconfig
+index e26b52a2c46..7ef20227141 100644
+--- a/arch/arm/configs/lineage_trhpltexx_defconfig
++++ b/arch/arm/configs/lineage_trhpltexx_defconfig
+@@ -891,7 +891,6 @@ CONFIG_NETFILTER_XT_TARGET_TCPMSS=y
+ # Xtables matches
+ #
+ # CONFIG_NETFILTER_XT_MATCH_ADDRTYPE is not set
+-# CONFIG_NETFILTER_XT_MATCH_BPF is not set
+ # CONFIG_NETFILTER_XT_MATCH_CLUSTER is not set
+ CONFIG_NETFILTER_XT_MATCH_COMMENT=y
+ CONFIG_NETFILTER_XT_MATCH_CONNBYTES=y
+@@ -916,7 +915,6 @@ CONFIG_NETFILTER_XT_MATCH_MARK=y
+ # CONFIG_NETFILTER_XT_MATCH_MULTIPORT is not set
+ # CONFIG_NETFILTER_XT_MATCH_NFACCT is not set
+ # CONFIG_NETFILTER_XT_MATCH_OSF is not set
+-# CONFIG_NETFILTER_XT_MATCH_OWNER is not set
+ CONFIG_NETFILTER_XT_MATCH_POLICY=y
+ CONFIG_NETFILTER_XT_MATCH_PKTTYPE=y
+ CONFIG_NETFILTER_XT_MATCH_QTAGUID=y
+@@ -1051,7 +1049,6 @@ CONFIG_NET_CLS_U32=y
+ # CONFIG_NET_CLS_RSVP is not set
+ # CONFIG_NET_CLS_RSVP6 is not set
+ # CONFIG_NET_CLS_FLOW is not set
+-# CONFIG_NET_CLS_CGROUP is not set
+ CONFIG_NET_EMATCH=y
+ CONFIG_NET_EMATCH_STACK=32
+ # CONFIG_NET_EMATCH_CMP is not set
+@@ -4636,7 +4633,6 @@ CONFIG_SECURITY_SELINUX_AVC_STATS=y
+ CONFIG_SECURITY_SELINUX_CHECKREQPROT_VALUE=1
+ # CONFIG_SECURITY_SELINUX_POLICYDB_VERSION_MAX is not set
+ CONFIG_SEC_SELINUX=y
+-CONFIG_SECURITY_SELINUX_PERMISSIVE=y
+ # CONFIG_SECURITY_SMACK is not set
+ # CONFIG_SECURITY_TOMOYO is not set
+ # CONFIG_SECURITY_APPARMOR is not set
+@@ -4820,3 +4816,17 @@ CONFIG_AVERAGE=y
+ # CONFIG_CORDIC is not set
+ # CONFIG_DDR is not set
+ # CONFIG_VIRTUALIZATION is not set
++# LOS20 port (n910u): eBPF/cgroup-bpf backport + kernel version spoof
++CONFIG_BPF=y
++CONFIG_BPF_SYSCALL=y
++CONFIG_BPF_JIT=y
++CONFIG_CGROUP_BPF=y
++CONFIG_NET_CLS_BPF=y
++CONFIG_NET_ACT_BPF=y
++CONFIG_NETFILTER_XT_MATCH_BPF=y
++CONFIG_NETFILTER_XT_MATCH_OWNER=y
++CONFIG_NET_CLS_CGROUP=y
++CONFIG_ANDROID_TREBLE_SPOOF_KERNEL_VERSION=y
++CONFIG_ANDROID_TREBLE_BYPASS_KERNEL_VERSION_CHECKS=y
++CONFIG_ANDROID_TREBLE_SPOOF_KERNEL_VERSION_PREFIX="4.9.337"
++# CONFIG_SECURITY_SELINUX_PERMISSIVE is not set
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index 8889babee93..a47112cb284 100644
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -737,7 +737,8 @@ static int selinux_set_mnt_opts(struct super_block *sb,
+ 	if (strcmp(sb->s_type->name, "proc") == 0)
+ 		sbsec->flags |= SE_SBPROC | SE_SBGENFS;
+ 
+-	if (strcmp(sb->s_type->name, "debugfs") == 0)
++	if (strcmp(sb->s_type->name, "debugfs") == 0 ||
++	    strcmp(sb->s_type->name, "bpf") == 0)
+ 		sbsec->flags |= SE_SBGENFS;
+ 
+ 	/* Determine the labeling behavior to use for this filesystem type. */
+-- 
+2.47.3
+

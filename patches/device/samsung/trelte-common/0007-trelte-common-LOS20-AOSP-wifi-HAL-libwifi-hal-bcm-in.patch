@@ -1,0 +1,40 @@
+From 2ff5a5b164fb5dad7b3dfa918e05c0c1b1e2cbcd Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 10:57:45 +0800
+Subject: [PATCH 7/8] trelte-common: LOS20: AOSP wifi HAL (libwifi-hal-bcm)
+ instead of stale 1.0-legacy; power HAL uses aidl light header
+
+---
+ device-common.mk | 2 +-
+ power/Android.mk | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/device-common.mk b/device-common.mk
+index aede5cf..2de27a1 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -375,7 +375,7 @@ PRODUCT_PACKAGES += \
+ 
+ # Wifi
+ PRODUCT_PACKAGES += \
+-    android.hardware.wifi@1.0-service.legacy \
++    android.hardware.wifi@1.0-service \
+     macloader \
+     wifiloader \
+     hostapd \
+diff --git a/power/Android.mk b/power/Android.mk
+index b001782..9762c48 100644
+--- a/power/Android.mk
++++ b/power/Android.mk
+@@ -24,7 +24,7 @@ LOCAL_SRC_FILES := \
+ 
+ LOCAL_C_INCLUDES := \
+     $(LOCAL_PATH)/include \
+-    hardware/samsung/hidl/light/include
++    hardware/samsung/aidl/light/include
+ 
+ LOCAL_SHARED_LIBRARIES := \
+     libbase \
+-- 
+2.47.3
+
