@@ -6,7 +6,7 @@ Apply inside the matching source tree with `git am patches/<tree>/*.patch`.
 | Tree | Base | Patches |
 |---|---|---|
 | `device/samsung/trelte-common` | ananjaser lineage-18.1 `007fa94` | 8 |
-| `device/samsung/trhpltexx` | ananjaser lineage-18.1 `d1e3d02` | 3 |
+| `device/samsung/trhpltexx` | ananjaser lineage-18.1 `d1e3d02` | 4 |
 | `kernel/samsung/universal5433` | ananjaser lineage-18.1 `f82aa908556` | 4 own + 2 utsname from the BPF series |
 | `hardware/samsung_slsi/exynos` | ananjaser lineage-18.1 `d2ca03b` | 1 |
 | `hardware/samsung_slsi/exynos5433` | ananjaser lineage-18.1 `3b561fd` | 1 |
@@ -21,3 +21,7 @@ The 4 later kernel patches are this port's own changes (prep, compile fixes, kbu
 
 The N910U-only installer guard is in `device/samsung/trhpltexx/` patches (TARGET_OTA_ASSERT_DEVICE = trhpltexx,trhplte
 plus `releasetools/releasetools.py` and the static helper `prebuilt/n910u_blcheck`, source `releasetools/n910u_blcheck.c`).
+
+Patch `0004` makes the N910U guard fail closed: if no model string can be read, the install aborts (E3005) unless the
+override file `I_CONFIRM_SM-N910U` exists in /sdcard, /external_sd or /sdcard1. A positively detected other model
+still aborts (E3004) even with the override file.
