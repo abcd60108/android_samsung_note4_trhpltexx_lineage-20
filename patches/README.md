@@ -1,5 +1,202 @@
 # Patches
 
+`git format-patch` output of every commit this port made on top of the upstream base of each source tree,
+one subfolder per project, unsquashed (one patch file per commit), in apply order.
+Apply inside the matching source tree with `git am`.
+
+Updated 2026-12-10 (Taipei) to include all local commits up to the `r2` build
+(`lineage-20.0-20261210-UNOFFICIAL-r2-trhpltexx-enforcing.zip`).
+
+## Overview
+
+| Project (source path) | Upstream remote | Upstream branch | Base commit | Patches |
+|---|---|---|---|---|
+| `kernel/samsung/universal5433` | https://github.com/universal5433/android_kernel_samsung_universal5433 | `lineage-18.1` | `f82aa9085561a94894caabfe57de1f521f12f3b0` | 494 eBPF/BPF backport commits (list only) + 2 utsname + 6 own (+2 diagnostic, superseded) |
+| `system/core` | https://github.com/LineageOS/android_system_core | `lineage-20.0` | `c0500ffe2cc283d61f1e3db1b2c979bfbd9beb8c` | 2 |
+| `device/samsung/trelte-common` | https://github.com/universal5433/android_device_samsung_trelte-common | `lineage-18.1` | `007fa9484ed246b2ed1c8633950075b9f27b1e74` | 13 |
+| `device/samsung/trhpltexx` | https://github.com/universal5433/android_device_samsung_trhpltexx | `lineage-18.1` | `d1e3d0224202c5d84815f2acf75a1fd296e96233` | 7 |
+| `vendor/lineage` | https://github.com/LineageOS/android_vendor_lineage | `lineage-20.0` | `e855b46998626f60c437e3db091f009ba6ec4252` | 1 |
+| `hardware/samsung_slsi/exynos` | https://github.com/universal5433/android_hardware_samsung_slsi_exynos | `lineage-18.1` | `d2ca03b8870c849802595cb4d770baff4efa8a5f` | 2 |
+| `hardware/interfaces` | https://github.com/LineageOS/android_hardware_interfaces | `lineage-20.0` | `91fa300c9e17925cd9e6a422f2590eb475d695a0` | 1 |
+| `hardware/samsung_slsi/exynos5433` | https://github.com/universal5433/android_hardware_samsung_slsi_exynos5433 | `lineage-18.1` | `3b561fdd4a125cb75930dfd99d30c701f675cd4a` | 1 |
+| `hardware/lineage/interfaces` | https://github.com/LineageOS/android_hardware_lineage_interfaces | `lineage-20.0` | `56bf43755bdc4045ec56b4c02eaaaf9894f91003` | 1 |
+| `packages/modules/NetworkStack` | https://android.googlesource.com/platform/packages/modules/NetworkStack | `android-13.0.0_r75` (LineageOS 20.0 manifest) | `f6272676a666dd6277b171105f10bd62f9ec9da7` | 1 |
+
+Every series above was applied with `git am` to its base commit in a test clone, and the resulting tree
+matches the local source tree used for the r2 build.
+
+## How to apply
+
+```sh
+# inside <source>/<project>, checked out at the base commit listed above:
+git am /path/to/patches/<project>/*.patch
+```
+
+- `device/samsung/trelte-common` has CRLF line endings in some files: use `git am --keep-cr patches/device/samsung/trelte-common/*.patch`.
+- Kernel: first apply the 494-commit eBPF/BPF backport from
+  https://github.com/apq8084/android_kernel_samsung_apq8084 branch `bpf` (cherry-pick list in
+  `kernel/samsung/universal5433/bpf-backport-picked-commits.txt`; the last two of those commits, the utsname /
+  kernel-version spoof, are also included as patches in `kernel/samsung/universal5433/bpf-utsname-from-apq8084/`).
+  Then `git am patches/kernel/samsung/universal5433/000*.patch`. The `diagnostic-superseded/` folder is **not** part of this series.
+
+---
+
+## kernel/samsung/universal5433
+
+Base: `f82aa9085561a94894caabfe57de1f521f12f3b0` (universal5433 `lineage-18.1`), then the 494-commit eBPF/BPF backport
+(ends at `8cb5cdc0e66` "utsname: spoof kernel version for netbpfload"). Own commits on top, in apply order:
+
+| # | Patch | Local commit | Purpose |
+|---|---|---|---|
+| 1 | `0001-trhpltexx-LOS20-kernel-prep.patch` | `de47352b0b3` | bpffs SELinux label + defconfig for LOS20 (BPF, CGROUP_BPF, BPF_JIT, version spoof 4.9.337, forced SELINUX_PERMISSIVE off) |
+| 2 | `0002-trhpltexx-fix-eBPF-backport-build-on-3.10.27-Exynos-.patch` | `f1830f0ff68` | compile fixes for the eBPF backport on the 3.10.27 Exynos base |
+| 3 | `0003-kbuild-pass-HOSTLDFLAGS-to-single-file-host-programs.patch` | `ade48727341` | kbuild: pass HOSTLDFLAGS to host programs (LOS20 lld host build) |
+| 4 | `0004-kbuild-create-directory-for-make-O-dir-upstream-back.patch` | `b31e6b33bd2` | kbuild: create the `O=` output directory (LOS20 generated_kernel_includes) |
+| 5 | `0005-exynos-pm_domains-don-t-power-off-unused-power-domai.patch` | `4264329b50d` | keep unused Exynos power domains on at late_initcall (fixes the imprecise external abort that killed init; tested on device as diag F) |
+| 6 | `0006-BACKPORT-selinux-enable-genfscon-labeling-for-sysfs-.patch` | `098514d5749` | SELinux genfscon labeling for sysfs and pstore (so enforcing policy can manage sysfs nodes; lmkd / in-kernel LMK) |
+
+Result: `098514d57497a47dd773d2543a9ece0ec11e60f3` (kernel in the r2 build).
+
+### Diagnostic-only kernel commits (superseded) - do NOT apply
+
+Folder: `kernel/samsung/universal5433/diagnostic-superseded/`
+
+| File | Local commit | Status |
+|---|---|---|
+| `DIAG-F-4974c2d6442-exynos-pm_domains-dont-power-off-unused-domains.patch` | `4974c2d6442` (branch `diag-F-keep-pd-on`) | **DIAGNOSTIC, SUPERSEDED.** Same change as `0005` (`4264329b50d`, identical patch), which is the permanent version in the shipped kernel. Kept for the record only. |
+| `DIAG-G-cee5ced26bf-unmask-async-aborts-in-kernel.patch` | `cee5ced26bf` (branch `diag-G-abort-catcher`; boot image sha256 `058b4654...`) | **DIAGNOSTIC, SUPERSEDED.** Unmasks asynchronous aborts in the kernel to locate the imprecise abort. Not in the shipped kernel. |
+
+Both are based on `b31e6b33bd2` (after `0004`). Do not apply them on top of the main series: diag F duplicates `0005`.
+
+## system/core
+
+Base: `c0500ffe2cc283d61f1e3db1b2c979bfbd9beb8c` (LineageOS `lineage-20.0`).
+
+| # | Patch | Local commit | Purpose |
+|---|---|---|---|
+| 1 | `0001-utils-Threads-Handle-empty-thread-names-from-univers.patch` | `f7d5c3d` | libutils: handle empty thread names (from universal5433_patches) |
+| 2 | `0002-libprocessgroup-support-legacy-kernels-without-cgrou.patch` | `c159b25` | libprocessgroup: fall back to the cgroup v1 cpuacct hierarchy (`/acct`) and skip JoinCgroup on unmounted controllers (kernel 3.10 has no cgroup v2) |
+
+Result: `c159b256c1e4433f67a325ee4b3b13a24ca680d9`.
+
+## device/samsung/trelte-common
+
+Base: `007fa9484ed246b2ed1c8633950075b9f27b1e74` (universal5433 `lineage-18.1`). Apply with `git am --keep-cr`.
+
+| # | Patch | Local commit | Purpose |
+|---|---|---|---|
+| 1 | `0001-...vendorsetup-stop-fetching-applying-18..patch` | `d096460` | vendorsetup: stop fetching/applying 18.1 patches at envsetup |
+| 2 | `0002-...LOS20-uplift-build-fixes.patch` | `5bbbc4b` | LOS20 uplift build fixes |
+| 3 | `0003-...optional-permissive-cmdline-via-N910U_.patch` | `dcd846a` | optional permissive kernel cmdline via `N910U_SELINUX_PERMISSIVE` |
+| 4 | `0004-...LOS20-build-fixes-voice-ALL_SCO-case-E.patch` | `589bfd0` | build fixes (voice ALL_SCO case, ELF copy files) + low-risk optimizations |
+| 5 | `0005-...LOS20-sepolicy-use-LineageOS-samsung_s.patch` | `30b62c2` | LOS20 sepolicy: LineageOS samsung_slsi policy + device policy |
+| 6 | `0006-...LOS20-drop-loggy-fingerprintd-camerase.patch` | `1e1ebf9` | drop stale services, binderized camera provider, gcc kernel, sepolicy dup cleanup |
+| 7 | `0007-...LOS20-AOSP-wifi-HAL-libwifi-hal-bcm-in.patch` | `2ff5a5b` | AOSP wifi HAL instead of stale 1.0-legacy; power HAL AIDL light header |
+| 8 | `0008-...drop-mqanelements-device-sets-5-A13-re.patch` | `d22a9f3` | drop duplicate `ro.ril.telephony.mqanelements` |
+| 9 | `0009-trelte-common-LOS20-second-stage-fixes.patch` | `361136a` | vendor cgroups.json (cpuacct at `/acct`), gatekeeper software label, `ro.oem_unlock_supported` type |
+| 10 | `0010-trelte-common-use-literal-path-for-vendor-sepolicy-d.patch` | `ec00d48` | literal path for `BOARD_VENDOR_SEPOLICY_DIRS` so the device file_contexts reach file_contexts.bin |
+| 11 | `0011-trelte-common-drop-efs-duplicate-of-plat-file_contex.patch` | `400f12e` | drop `/efs` duplicate of platform file_contexts (checkfc) |
+| 12 | `0012-trelte-common-LOS20-HAL-transports-bring-up-log-pers.patch` | `669f0ec` | declare audio/audio.effect/IR as hwbinder; **debug-only** persistent logcat (`persist.logd.logpersistd=logcatd`) |
+| 13 | `0013-trelte-common-silence-sensorhub-blob-log-flood-log.t.patch` | `eb9556a` | `log.tag.Sensors=F` to silence the sensorhub blob log flood |
+
+Result: `eb9556a348fbc73fba03d8502467328efb853a0a`.
+
+**Debug-only:** patch `0012` enables logpersist (`persist.logd.logpersistd=logcatd`, all buffers, to `/data/misc/logd`)
+for bring-up debugging. It must be removed before a final release.
+
+## device/samsung/trhpltexx
+
+Base: `d1e3d0224202c5d84815f2acf75a1fd296e96233` (universal5433 `lineage-18.1`).
+
+| # | Patch | Local commit(s) | Purpose |
+|---|---|---|---|
+| 1 | `0001-trhpltexx-LOS20-uplift-drop-SamsungServiceMode-OTA-a.patch` | `f417088` | LOS20 uplift: drop SamsungServiceMode |
+| 2 | `0002-trhpltexx-OTA-assert-trhpltexx-trhplte-only-drop-tre.patch` | `51d06aa` | OTA assert `trhpltexx,trhplte` only; N910U model guard |
+| 3 | `0003-trhpltexx-move-releasetools.py-into-releasetools-TAR.patch` | `64a4d44` | move releasetools.py into `releasetools/` |
+| 4 | `0004-trhpltexx-N910U-guard-fails-closed-if-the-model-cann.patch` | `6bb5bb5` + `1883c9e` + `c7b7cc5` (folded, see note) | N910U guard fails closed: if the model cannot be read, the install always aborts (E3005) |
+| 5 | `0005-trhpltexx-installer-guard-replace-static-n910u_blche.patch` | `ad9605d` | guard helper is a POSIX sh script; checker failure reported as E3006; print detected source/value |
+| 6 | `0006-trhpltexx-installer-guard-messages-ASCII-English-onl.patch` | `230a0e5` | on-screen guard messages ASCII English only |
+| 7 | `0007-trhpltexx-use-literal-releasetools-path.patch` | `21bffce` | literal `TARGET_RELEASETOOLS_EXTENSIONS` path so every build includes the guard |
+
+Result: `21bffce3df67940d54c12827c03e3bee77d4ee59`.
+
+Note on `0004`: the local history has three intermediate commits between `0003` and `0005` (`6bb5bb5`, `1883c9e`,
+`c7b7cc5`). They are deliberately published only as this one folded patch, which was already in this repo: an
+intermediate version briefly had an override file for the guard, and the user wants that bypass to exist nowhere,
+so those intermediate commits are not published separately. The folded `0004` gives the same result as the three
+commits together. The guard is N910U-only and fail-closed, with no override.
+
+## vendor/lineage
+
+Base: `e855b46998626f60c437e3db091f009ba6ec4252` (LineageOS `lineage-20.0`).
+
+| # | Patch | Local commit | Purpose |
+|---|---|---|---|
+| 1 | `0001-version-use-local-time-zone-for-LINEAGE_BUILD_DATE-N.patch` | `2578708` | stamp `LINEAGE_BUILD_DATE` in the builder's local time zone instead of UTC |
+
+Result: `257870846e3af711cb277a37f9437c17585e54f3`.
+
+## hardware/samsung_slsi/exynos
+
+Base: `d2ca03b8870c849802595cb4d770baff4efa8a5f` (universal5433 `lineage-18.1`).
+
+| # | Patch | Local commit | Purpose |
+|---|---|---|---|
+| 1 | `0001-libfimg4x-silence-Wunreachable-code-loop-increment-c.patch` | `192c89b` | silence a clang 14 warning |
+| 2 | `0002-libhwcutils-hold-BufferFreeThread-in-sp-Android-13-R.patch` | `39613b2` | libhwcutils: hold `BufferFreeThread` in `sp<>` (A13 RefBase) - fixes composer@2.1-service SIGABRT `incStrongRequireStrong()` |
+
+Result: `39613b20192f07a8ce1695f30cd8ad2f8edd4399`.
+
+## hardware/interfaces
+
+Base: `91fa300c9e17925cd9e6a422f2590eb475d695a0` (LineageOS `lineage-20.0`).
+
+| # | Patch | Local commit | Purpose |
+|---|---|---|---|
+| 1 | `0001-audio-service-don-t-shrink-the-started-vndbinder-thr.patch` | `a907bfd` | audio service: don't shrink the already started vndbinder threadpool - fixes audio.service SIGABRT "Binder threadpool cannot be shrunk after starting" |
+
+Result: `a907bfd524d2c9a644cffffcb4a59cd5d646f9b4`.
+
+## hardware/samsung_slsi/exynos5433
+
+Base: `3b561fdd4a125cb75930dfd99d30c701f675cd4a` (universal5433 `lineage-18.1`).
+
+| # | Patch | Local commit | Purpose |
+|---|---|---|---|
+| 1 | `0001-mobicore-GP-client-copy-8-byte-TCI-header-without-tr.patch` | `62495a0` | mobicore GP client: copy the 8-byte TCI header without trailing NUL (fortify error) |
+
+## hardware/lineage/interfaces
+
+Base: `56bf43755bdc4045ec56b4c02eaaaf9894f91003` (LineageOS `lineage-20.0`).
+
+| # | Patch | Local commit | Purpose |
+|---|---|---|---|
+| 1 | `0001-camera-device-1.0-legacy-include-fcntl.h.patch` | `b263ca6` | camera device@1.0-legacy: include `fcntl.h` |
+
+## packages/modules/NetworkStack
+
+Base: `f6272676a666dd6277b171105f10bd62f9ec9da7` (LineageOS 20.0 manifest).
+
+| # | Patch | Local commit | Purpose |
+|---|---|---|---|
+| 1 | `0001-TcpSocketTracker-Opt-out-for-TCP-info-parsing-on-leg.patch` | `74add66` | TcpSocketTracker: opt out of TCP info parsing on legacy kernels (from universal5433_patches) |
+
+---
+
+## N910U installer guard
+
+The N910U-only installer guard is in the `device/samsung/trhpltexx/` patches (`TARGET_OTA_ASSERT_DEVICE = trhpltexx,trhplte`
+plus `releasetools/releasetools.py` and the POSIX sh helper `releasetools/n910u_blcheck.sh`, installed as
+`install/bin/n910u_blcheck.sh`). It fails closed: if no model string can be read, the install always aborts (E3005).
+A positively detected other model aborts with E3004; a checker that fails to run is reported as E3006.
+All on-screen guard messages are ASCII English only. Patch `0007` makes sure every build includes the guard.
+
+---
+
+## Previous version of this README (repo commit b61d85f, kept for reference)
+
+
+
 `git format-patch` output of every commit on the local `los20-n910u` branch, compared with the upstream base of that tree.
 Apply inside the matching source tree with `git am patches/<tree>/*.patch`.
 

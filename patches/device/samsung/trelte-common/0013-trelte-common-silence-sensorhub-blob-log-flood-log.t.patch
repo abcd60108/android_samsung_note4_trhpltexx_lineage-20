@@ -1,0 +1,23 @@
+From eb9556a348fbc73fba03d8502467328efb853a0a Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 10 Dec 2026 21:22:54 +0800
+Subject: [PATCH 13/13] trelte-common: silence sensorhub blob log flood
+ (log.tag.Sensors=F)
+
+---
+ system.prop | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/system.prop b/system.prop
+index ee3edf0..1ee7f40 100755
+--- a/system.prop
++++ b/system.prop
+@@ -67,3 +67,8 @@ ro.logd.size=262144
+ persist.logd.logpersistd=logcatd
+ persist.logd.logpersistd.buffer=all
+ persist.logd.logpersistd.size=16
++
++# sensorhubs.universal5433.so (blob) logs "HrmLedSensor: count is small" ~30k
++# lines/s at boot, flooding logd and rotating every other log away.
++# Only let fatal messages through for that tag.
++log.tag.Sensors=F

@@ -1,0 +1,31 @@
+From 4974c2d644267e1cbc5e259565ce35265cad894f Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 23:36:02 +0800
+Subject: [PATCH] DIAG-F: exynos pm_domains: don't power off unused domains at
+ late_initcall
+
+---
+ arch/arm/mach-exynos/pm_domains.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-exynos/pm_domains.c b/arch/arm/mach-exynos/pm_domains.c
+index cf20e95669b..accef7e8706 100644
+--- a/arch/arm/mach-exynos/pm_domains.c
++++ b/arch/arm/mach-exynos/pm_domains.c
+@@ -603,8 +603,14 @@ arch_initcall(exynos5_pm_domain_init);
+ static __init int exynos_pm_domain_idle(void)
+ {
+ 
+-	pr_info(PM_DOMAIN_PREFIX "Power off unused power domains.\n");
+-	pm_genpd_poweroff_unused();
++	/*
++	 * LOS20 n910u (DIAG-F): do not power off unused power domains at the
++	 * end of boot. The async power-off work (pd-isp/pd-cam0/pd-cam1) runs
++	 * while init is being started and is the prime suspect for the
++	 * imprecise external abort that kills init. Domains with devices are
++	 * still powered off normally by runtime PM later.
++	 */
++	pr_info(PM_DOMAIN_PREFIX "Keeping unused power domains on (n910u).\n");
+ 
+ 	return 0;
+ }

@@ -1,0 +1,62 @@
+From 669f0ecb7efb046e54e837cde4a4594872efdc71 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 10 Dec 2026 02:40:58 +0800
+Subject: [PATCH 12/13] trelte-common: LOS20 HAL transports + bring-up log
+ persistence
+
+- audio, audio.effect, ir: declare hwbinder (the A13 services register
+  binderized; with passthrough in the manifest hwservicemanager rejects
+  the registration -> audio HAL LOG_ALWAYS_FATAL (sig 6) restarting
+  audioserver, IR HAL exits 1 every 5 s)
+- userdebug: persist logcat (all buffers, 16 files) to /data/misc/logd
+  so boot failures can be read from TWRP; remove for final release
+---
+ manifest.xml | 6 +++---
+ system.prop  | 6 ++++++
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/manifest.xml b/manifest.xml
+index aa1a4c3..9c80abb 100644
+--- a/manifest.xml
++++ b/manifest.xml
+@@ -3,7 +3,7 @@
+ <manifest version="1.0" type="device">
+     <hal format="hidl">
+         <name>android.hardware.audio</name>
+-        <transport arch="32">passthrough</transport>
++        <transport>hwbinder</transport>
+         <version>4.0</version>
+         <interface>
+             <name>IDevicesFactory</name>
+@@ -12,7 +12,7 @@
+     </hal>
+     <hal format="hidl">
+         <name>android.hardware.audio.effect</name>
+-        <transport arch="32">passthrough</transport>
++        <transport>hwbinder</transport>
+         <version>4.0</version>
+         <interface>
+             <name>IEffectsFactory</name>
+@@ -111,7 +111,7 @@
+     </hal>
+     <hal format="hidl">
+         <name>android.hardware.ir</name>
+-        <transport arch="32">passthrough</transport>
++        <transport>hwbinder</transport>
+         <version>1.0</version>
+         <interface>
+             <name>IConsumerIr</name>
+diff --git a/system.prop b/system.prop
+index f87b49e..ee3edf0 100755
+--- a/system.prop
++++ b/system.prop
+@@ -61,3 +61,9 @@ dalvik.vm.boot-dex2oat-threads=4
+ # reduced logging: smaller logd ring buffers (userdebug default is bigger)
+ ro.logd.size=262144
+ # --- end LOS20 n910u port optimizations ---
++
++# LOS20 n910u bring-up diagnostics (userdebug): persist logcat to /data/misc/logd
++# so boot failures can be read from TWRP. Remove for a final release.
++persist.logd.logpersistd=logcatd
++persist.logd.logpersistd.buffer=all
++persist.logd.logpersistd.size=16

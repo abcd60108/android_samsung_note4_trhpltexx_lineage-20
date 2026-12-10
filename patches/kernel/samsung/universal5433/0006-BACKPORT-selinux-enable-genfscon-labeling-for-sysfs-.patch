@@ -1,0 +1,29 @@
+From 098514d57497a47dd773d2543a9ece0ec11e60f3 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 10 Dec 2026 02:38:43 +0800
+Subject: [PATCH 6/6] BACKPORT: selinux: enable genfscon labeling for sysfs and
+ pstore files
+
+Based on upstream 134509d54e3b ("selinux: enable per-file labeling for
+debugfs files") / sysfs+pstore follow-up. Without it every sysfs node is
+labeled plain "sysfs" on this 3.10 kernel, so with Android 13 enforcing
+policy init cannot chown/chmod sysfs nodes (lowmemorykiller minfree,
+/sys/power/*, cpufreq, ...) and lmkd cannot use the in-kernel LMK
+(exits, critical-process reboot).
+---
+ security/selinux/hooks.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index a47112cb284..c14e3a6c997 100644
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -738,6 +738,8 @@ static int selinux_set_mnt_opts(struct super_block *sb,
+ 		sbsec->flags |= SE_SBPROC | SE_SBGENFS;
+ 
+ 	if (strcmp(sb->s_type->name, "debugfs") == 0 ||
++	    strcmp(sb->s_type->name, "sysfs") == 0 ||
++	    strcmp(sb->s_type->name, "pstore") == 0 ||
+ 	    strcmp(sb->s_type->name, "bpf") == 0)
+ 		sbsec->flags |= SE_SBGENFS;
+ 

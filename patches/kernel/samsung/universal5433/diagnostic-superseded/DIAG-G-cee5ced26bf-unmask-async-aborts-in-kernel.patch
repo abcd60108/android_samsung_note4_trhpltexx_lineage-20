@@ -1,0 +1,65 @@
+From cee5ced26bff86236791805a4631d1723e2833e0 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 23:36:03 +0800
+Subject: [PATCH] DIAG-G: unmask async aborts in kernel (boot CPU, secondaries,
+ CPU_PM exit) to catch the imprecise abort at its source
+
+---
+ arch/arm/kernel/setup.c | 25 +++++++++++++++++++++++++
+ arch/arm/kernel/smp.c   |  3 +++
+ 2 files changed, 28 insertions(+)
+
+diff --git a/arch/arm/kernel/setup.c b/arch/arm/kernel/setup.c
+index b4b1d397592..8cf75244cbd 100644
+--- a/arch/arm/kernel/setup.c
++++ b/arch/arm/kernel/setup.c
+@@ -822,6 +822,12 @@ void __init setup_arch(char **cmdline_p)
+ 
+ 	if (mdesc->init_early)
+ 		mdesc->init_early();
++
++	/* LOS20 n910u (DIAG-G): unmask asynchronous aborts in the kernel so an
++	 * imprecise external abort is taken where it happens (kernel oops with
++	 * PC/backtrace) instead of being blamed on the next user task (init). */
++	pr_info("n910u: unmasking async aborts on boot CPU\n");
++	asm volatile("cpsie a" ::: "memory");
+ }
+ 
+ 
+@@ -959,3 +965,22 @@ const struct seq_operations cpuinfo_op = {
+ 	.stop	= c_stop,
+ 	.show	= c_show
+ };
++
++/* LOS20 n910u (DIAG-G): CPU power-down idle states come back with CPSR.A
++ * set again (reset value); re-unmask async aborts on every CPU_PM exit. */
++#include <linux/cpu_pm.h>
++static int n910u_abt_cpu_pm_notify(struct notifier_block *nb,
++				   unsigned long action, void *v)
++{
++	if (action == CPU_PM_EXIT || action == CPU_PM_ENTER_FAILED)
++		asm volatile("cpsie a" ::: "memory");
++	return NOTIFY_OK;
++}
++static struct notifier_block n910u_abt_cpu_pm_nb = {
++	.notifier_call = n910u_abt_cpu_pm_notify,
++};
++static int __init n910u_abt_init(void)
++{
++	return cpu_pm_register_notifier(&n910u_abt_cpu_pm_nb);
++}
++early_initcall(n910u_abt_init);
+diff --git a/arch/arm/kernel/smp.c b/arch/arm/kernel/smp.c
+index 2f3a26e66f2..49ea1fd9f1b 100644
+--- a/arch/arm/kernel/smp.c
++++ b/arch/arm/kernel/smp.c
+@@ -337,6 +337,9 @@ asmlinkage void __cpuinit secondary_start_kernel(void)
+ 
+ 	cpu_init();
+ 
++	/* LOS20 n910u (DIAG-G): unmask async aborts on secondaries too */
++	asm volatile("cpsie a" ::: "memory");
++
+ 	pr_debug("CPU%u: Booted secondary processor\n", cpu);
+ 
+ 	preempt_disable();

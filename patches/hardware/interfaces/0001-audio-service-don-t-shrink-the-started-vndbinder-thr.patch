@@ -1,0 +1,33 @@
+From a907bfd524d2c9a644cffffcb4a59cd5d646f9b4 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 10 Dec 2026 21:21:14 +0800
+Subject: [PATCH] audio service: don't shrink the started vndbinder threadpool
+ (N910U)
+
+ProcessState is shared between libbinder and libbinder_ndk. main() starts
+the vndbinder threadpool and then called
+ABinderProcess_setThreadPoolMaxThreadCount(1), which trips libbinder's
+LOG_ALWAYS_FATAL "Binder threadpool cannot be shrunk after starting"
+(SIGABRT loop of vendor.audio-hal, audioserver restarted each time).
+
+Change-Id: I4df6ed189265b192bbf0ebed6a98ae65e13c0f37
+---
+ audio/common/all-versions/default/service/service.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/audio/common/all-versions/default/service/service.cpp b/audio/common/all-versions/default/service/service.cpp
+index fbf6165..31ae781 100644
+--- a/audio/common/all-versions/default/service/service.cpp
++++ b/audio/common/all-versions/default/service/service.cpp
+@@ -79,7 +79,10 @@ int main(int /* argc */, char* /* argv */ []) {
+     // start a threadpool for vndbinder interactions
+     ::android::ProcessState::self()->startThreadPool();
+ 
+-    ABinderProcess_setThreadPoolMaxThreadCount(1);
++    // N910U/LOS20: the vndbinder threadpool (shared ProcessState) is already
++    // started above, and libbinder aborts if the max thread count is lowered
++    // after start ("Binder threadpool cannot be shrunk after starting").
++    // Keep the default max; ABinderProcess_startThreadPool() is a no-op here.
+     ABinderProcess_startThreadPool();
+ 
+     const int32_t defaultValue = -1;

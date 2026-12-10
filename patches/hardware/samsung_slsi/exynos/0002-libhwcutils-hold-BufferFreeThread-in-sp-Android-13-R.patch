@@ -1,0 +1,97 @@
+From 39613b20192f07a8ce1695f30cd8ad2f8edd4399 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 10 Dec 2026 21:21:14 +0800
+Subject: [PATCH 2/2] libhwcutils: hold BufferFreeThread in sp<> (Android 13
+ RefBase)
+
+Thread::run() takes sp<>::fromExisting(this); A13 libutils aborts with
+"incStrongRequireStrong() called on ... which isn't already owned" when
+the thread object is only held by a raw pointer. This killed
+android.hardware.graphics.composer@2.1-service in ExynosMPP::ExynosMPP
+on every start (surfaceflinger restart loop, stuck on boot logo).
+Use sp<BufferFreeThread> and clear() instead of delete.
+---
+ libhwcutils/ExynosMPP.cpp   | 4 ++--
+ libhwcutils/ExynosMPP.h     | 2 +-
+ libhwcutils/ExynosMPPv2.cpp | 8 ++++----
+ libhwcutils/ExynosMPPv2.h   | 2 +-
+ 4 files changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/libhwcutils/ExynosMPP.cpp b/libhwcutils/ExynosMPP.cpp
+index 7335ab7..c5b3909 100644
+--- a/libhwcutils/ExynosMPP.cpp
++++ b/libhwcutils/ExynosMPP.cpp
+@@ -59,10 +59,10 @@ ExynosMPP::ExynosMPP(ExynosDisplay *display, int gscIndex)
+ 
+ ExynosMPP::~ExynosMPP()
+ {
+-    if (mBufferFreeThread != NULL) {
++    if (mBufferFreeThread != nullptr) {
+         mBufferFreeThread->mRunning = false;
+         mBufferFreeThread->requestExitAndWait();
+-        delete mBufferFreeThread;
++        mBufferFreeThread.clear();
+     }
+ }
+ 
+diff --git a/libhwcutils/ExynosMPP.h b/libhwcutils/ExynosMPP.h
+index bebdae3..64c8d56 100644
+--- a/libhwcutils/ExynosMPP.h
++++ b/libhwcutils/ExynosMPP.h
+@@ -102,7 +102,7 @@ class ExynosMPP {
+         int                             mS3DMode;
+         bool                            mDoubleOperation;
+         android::List<buffer_handle_t > mFreedBuffers;
+-        BufferFreeThread                *mBufferFreeThread;
++        android::sp<BufferFreeThread>                mBufferFreeThread;
+         android::Mutex                  mMutex;
+         size_t                          mNumAvailableDstBuffers;
+ 
+diff --git a/libhwcutils/ExynosMPPv2.cpp b/libhwcutils/ExynosMPPv2.cpp
+index a33bf32..6692af3 100644
+--- a/libhwcutils/ExynosMPPv2.cpp
++++ b/libhwcutils/ExynosMPPv2.cpp
+@@ -77,7 +77,7 @@ void ExynosMPP::initMPP()
+     }
+ 
+     mAllocatedBufferNum = 0;
+-    mBufferFreeThread = NULL;
++    mBufferFreeThread.clear();
+     mAllocatedMidBufferNum = 0;
+     mMidRealloc = false;
+     mDstRealloc = false;
+@@ -109,10 +109,10 @@ ExynosMPP::ExynosMPP(ExynosDisplay *display, unsigned int mppType, unsigned int
+ 
+ ExynosMPP::~ExynosMPP()
+ {
+-    if (mBufferFreeThread != NULL) {
++    if (mBufferFreeThread != nullptr) {
+         mBufferFreeThread->mRunning = false;
+         mBufferFreeThread->requestExitAndWait();
+-        delete mBufferFreeThread;
++        mBufferFreeThread.clear();
+     }
+     if (mSMemFd >= 0)
+         close(mSMemFd);
+@@ -1840,7 +1840,7 @@ bool ExynosMPP::isAssignable(ExynosDisplay *display)
+ void ExynosMPP::setAllocDevice(alloc_device_t* allocDevice)
+ {
+     mAllocDevice = allocDevice;
+-    if (mBufferFreeThread == NULL) {
++    if (mBufferFreeThread == nullptr) {
+         mBufferFreeThread = new BufferFreeThread(this);
+         mBufferFreeThread->mRunning = true;
+         mBufferFreeThread->run("MPPThread");
+diff --git a/libhwcutils/ExynosMPPv2.h b/libhwcutils/ExynosMPPv2.h
+index bd88e0b..3dc9229 100644
+--- a/libhwcutils/ExynosMPPv2.h
++++ b/libhwcutils/ExynosMPPv2.h
+@@ -175,7 +175,7 @@ class ExynosMPP {
+         bool                            mCanRotate;
+         bool                            mCanBlend;
+         android::List<deleteBufferInfo > mFreedBuffers;
+-        BufferFreeThread                *mBufferFreeThread;
++        android::sp<BufferFreeThread>                mBufferFreeThread;
+         android::Mutex                  mMutex;
+         alloc_device_t*                 mAllocDevice;
+         size_t                          mNumAvailableDstBuffers;

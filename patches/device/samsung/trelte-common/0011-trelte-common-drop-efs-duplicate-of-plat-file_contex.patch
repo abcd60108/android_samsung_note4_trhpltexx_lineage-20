@@ -1,0 +1,24 @@
+From 400f12ed53c1810e6be58555169b035122ef445d Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 10 Dec 2026 00:16:42 +0800
+Subject: [PATCH 11/13] trelte-common: drop /efs duplicate of plat
+ file_contexts (checkfc rejects it in file_contexts.bin)
+
+---
+ sepolicy-los20/vendor/file_contexts | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/sepolicy-los20/vendor/file_contexts b/sepolicy-los20/vendor/file_contexts
+index aa9ef7d..49fbe34 100644
+--- a/sepolicy-los20/vendor/file_contexts
++++ b/sepolicy-los20/vendor/file_contexts
+@@ -41,8 +41,7 @@
+ /dev/block/platform/15540000\.dwmmc0/by-name/OTA      u:object_r:misc_block_device:s0
+ /dev/block/platform/15540000\.dwmmc0/by-name/SYSTEM   u:object_r:system_block_device:s0
+ 
+-### EFS (mounted at /efs on this device)
+-/efs(/.*)?                   u:object_r:efs_file:s0
++### EFS (mounted at /efs on this device; /efs itself is labeled by plat file_contexts)
+ /efs/\.nv_core\.bak(.*)      u:object_r:bin_nv_data_efs_file:s0
+ /efs/FactoryApp(/.*)?        u:object_r:app_efs_file:s0
+ /efs/sec_efs(/.*)?           u:object_r:sec_efs_file:s0

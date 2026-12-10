@@ -1,0 +1,130 @@
+From c159b256c1e4433f67a325ee4b3b13a24ca680d9 Mon Sep 17 00:00:00 2001
+From: n910u-port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 23:41:26 +0800
+Subject: [PATCH 2/2] libprocessgroup: support legacy kernels without cgroup v2
+ (N910U)
+
+- Fall back to the cgroup v1 cpuacct hierarchy (/acct) for process
+  groups when the cgroup2 path is not a cgroup2 mount (kernel 3.10).
+  Without this init fails to start every service (ueventd exit 6,
+  apexd-bootstrap failure -> reboot).
+- Skip JoinCgroup actions for controllers that failed to mount
+  (cpuset/blkio/memcg) so set_sched_policy does not fail.
+
+Change-Id: I0260daaa2a744d883e5b9befbcdf620f6208f65a
+---
+ libprocessgroup/processgroup.cpp  | 56 ++++++++++++++++++++++++++++---
+ libprocessgroup/task_profiles.cpp |  8 ++++-
+ 2 files changed, 59 insertions(+), 5 deletions(-)
+
+diff --git a/libprocessgroup/processgroup.cpp b/libprocessgroup/processgroup.cpp
+index 267e62c..146dd05 100644
+--- a/libprocessgroup/processgroup.cpp
++++ b/libprocessgroup/processgroup.cpp
+@@ -27,6 +27,7 @@
+ #include <stdlib.h>
+ #include <sys/stat.h>
+ #include <sys/types.h>
++#include <sys/vfs.h>
+ #include <unistd.h>
+ 
+ #include <chrono>
+@@ -242,11 +243,57 @@ static bool RemoveUidProcessGroups(const std::string& uid_path, bool empty_only)
+     return empty;
+ }
+ 
++// N910U (legacy 3.10 kernel): there is no cgroup v2 filesystem, so the
++// "cgroup2" controller path (/sys/fs/cgroup) is not a cgroup mount and
++// mkdir() there fails, which makes init refuse to start every service.
++// Fall back to the cgroup v1 cpuacct hierarchy (/acct), as Android 11 did.
++#ifndef CGROUP2_SUPER_MAGIC
++#define CGROUP2_SUPER_MAGIC 0x63677270
++#endif
++#ifndef CGROUP_SUPER_MAGIC
++#define CGROUP_SUPER_MAGIC 0x27e0eb
++#endif
++
++static bool GetProcessGroupHierarchy(std::string* path, bool* is_v2) {
++    static std::once_flag once;
++    static std::string* cached_path = new std::string();  // never destroyed
++    static bool cached_v2 = true;
++    static bool cached_ok = false;
++    std::call_once(once, []() {
++        struct statfs sfs;
++        std::string p;
++        if (CgroupGetControllerPath(CGROUPV2_CONTROLLER_NAME, &p) &&
++            statfs(p.c_str(), &sfs) == 0 && sfs.f_type == CGROUP2_SUPER_MAGIC) {
++            *cached_path = p;
++            cached_v2 = true;
++            cached_ok = true;
++            return;
++        }
++        std::string v1;
++        if (CgroupGetControllerPath("cpuacct", &v1) && statfs(v1.c_str(), &sfs) == 0 &&
++            sfs.f_type == CGROUP_SUPER_MAGIC) {
++            LOG(INFO) << "cgroup v2 not available, using cgroup v1 hierarchy " << v1
++                      << " for process groups";
++            *cached_path = v1;
++            cached_v2 = false;
++            cached_ok = true;
++            return;
++        }
++        // Keep the original behaviour if nothing better is available.
++        *cached_path = p;
++        cached_v2 = true;
++        cached_ok = !p.empty();
++    });
++    *path = *cached_path;
++    if (is_v2) *is_v2 = cached_v2;
++    return cached_ok;
++}
++
+ void removeAllProcessGroupsInternal(bool empty_only) {
+     std::vector<std::string> cgroups;
+     std::string path, memcg_apps_path;
+ 
+-    if (CgroupGetControllerPath(CGROUPV2_CONTROLLER_NAME, &path)) {
++    if (GetProcessGroupHierarchy(&path, nullptr)) {
+         cgroups.push_back(path);
+     }
+     if (CgroupGetMemcgAppsPath(&memcg_apps_path) && memcg_apps_path != path) {
+@@ -418,7 +465,7 @@ static int DoKillProcessGroupOnce(const char* cgroup, uid_t uid, int initialPid,
+ static int KillProcessGroup(uid_t uid, int initialPid, int signal, int retries,
+                             int* max_processes) {
+     std::string hierarchy_root_path;
+-    CgroupGetControllerPath(CGROUPV2_CONTROLLER_NAME, &hierarchy_root_path);
++    GetProcessGroupHierarchy(&hierarchy_root_path, nullptr);
+     const char* cgroup = hierarchy_root_path.c_str();
+ 
+     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+@@ -558,8 +605,9 @@ int createProcessGroup(uid_t uid, int initialPid, bool memControl) {
+         }
+     }
+ 
+-    CgroupGetControllerPath(CGROUPV2_CONTROLLER_NAME, &cgroup);
+-    return createProcessGroupInternal(uid, initialPid, cgroup, true);
++    bool is_v2 = true;
++    GetProcessGroupHierarchy(&cgroup, &is_v2);
++    return createProcessGroupInternal(uid, initialPid, cgroup, is_v2);
+ }
+ 
+ static bool SetProcessGroupValue(int tid, const std::string& attr_name, int64_t value) {
+diff --git a/libprocessgroup/task_profiles.cpp b/libprocessgroup/task_profiles.cpp
+index e1c5934..38d247a 100644
+--- a/libprocessgroup/task_profiles.cpp
++++ b/libprocessgroup/task_profiles.cpp
+@@ -675,7 +675,13 @@ bool TaskProfiles::Load(const CgroupMap& cg_map, const std::string& file_name) {
+                 std::string path = params_val["Path"].asString();
+ 
+                 auto controller = cg_map.FindController(controller_name);
+-                if (controller.HasValue()) {
++                if (controller.HasValue() && !controller.IsUsable()) {
++                    // N910U: legacy kernel lacks some controllers (cpuset, blkio,
++                    // memcg). Skip joins to unmounted hierarchies instead of
++                    // failing the whole profile (which breaks set_sched_policy).
++                    LOG(WARNING) << "JoinCgroup: controller " << controller_name
++                                 << " is not mounted, skipping";
++                } else if (controller.HasValue()) {
+                     profile->Add(std::make_unique<SetCgroupAction>(controller, path));
+                 } else {
+                     LOG(WARNING) << "JoinCgroup: controller " << controller_name << " is not found";

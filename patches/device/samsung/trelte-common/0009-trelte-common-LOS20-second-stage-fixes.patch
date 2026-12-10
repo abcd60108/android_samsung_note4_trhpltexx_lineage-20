@@ -1,0 +1,89 @@
+From 361136a8957b324b8d6ac4ee3e15085240f7d2b0 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 9 Dec 2026 23:41:56 +0800
+Subject: [PATCH 09/13] trelte-common: LOS20 second-stage fixes
+
+- vendor cgroups.json: mount cpuacct at /acct (process groups fallback
+  on kernel 3.10 without cgroup v2); blkio/cpuset optional
+- label gatekeeper@1.0-service.software as hal_gatekeeper_default_exec
+- ro.oem_unlock_supported is an exact int in A13 property_contexts
+---
+ configs/cgroups/cgroups.json        | 27 +++++++++++++++++++++++++++
+ device-common.mk                    |  4 ++++
+ sepolicy-los20/vendor/file_contexts |  3 +++
+ system.prop                         |  2 +-
+ 4 files changed, 35 insertions(+), 1 deletion(-)
+ create mode 100644 configs/cgroups/cgroups.json
+
+diff --git a/configs/cgroups/cgroups.json b/configs/cgroups/cgroups.json
+new file mode 100644
+index 0000000..cf4946d
+--- /dev/null
++++ b/configs/cgroups/cgroups.json
+@@ -0,0 +1,27 @@
++{
++  "Cgroups": [
++    {
++      "Controller": "blkio",
++      "Path": "/dev/blkio",
++      "Mode": "0775",
++      "UID": "system",
++      "GID": "system",
++      "Optional": true
++    },
++    {
++      "Controller": "cpuacct",
++      "Path": "/acct",
++      "Mode": "0775",
++      "UID": "system",
++      "GID": "system"
++    },
++    {
++      "Controller": "cpuset",
++      "Path": "/dev/cpuset",
++      "Mode": "0755",
++      "UID": "system",
++      "GID": "system",
++      "Optional": true
++    }
++  ]
++}
+diff --git a/device-common.mk b/device-common.mk
+index 2de27a1..04c83de 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -34,6 +34,10 @@ PRODUCT_COPY_FILES += \
+ 
+ # ANT+ (dropped for LOS20: library module no longer exists)
+ 
++# Cgroups (LOS20 on kernel 3.10: no cgroup v2; process groups use cpuacct at /acct)
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/configs/cgroups/cgroups.json:$(TARGET_COPY_OUT_VENDOR)/etc/cgroups.json
++
+ # Audio
+ PRODUCT_PACKAGES += \
+     android.hardware.audio@4.0-impl \
+diff --git a/sepolicy-los20/vendor/file_contexts b/sepolicy-los20/vendor/file_contexts
+index 9d9a787..aa9ef7d 100644
+--- a/sepolicy-los20/vendor/file_contexts
++++ b/sepolicy-los20/vendor/file_contexts
+@@ -50,3 +50,6 @@
+ ### Data
+ /data/validity(/.*)?         u:object_r:biometrics_vendor_data_file:s0
+ /data/misc/mcRegistry(/.*)?  u:object_r:mobicore_vendor_data_file:s0
++
++# Gatekeeper (software implementation; AOSP pattern only matches @1.0-service)
++/(vendor|system/vendor)/bin/hw/android\.hardware\.gatekeeper@1\.0-service\.software u:object_r:hal_gatekeeper_default_exec:s0
+diff --git a/system.prop b/system.prop
+index 217cd22..f87b49e 100755
+--- a/system.prop
++++ b/system.prop
+@@ -44,7 +44,7 @@ debug.stagefright.omx_default_rank=0
+ drm.service.enabled=true
+ 
+ # Disable oem unlock
+-ro.oem_unlock_supported=false
++ro.oem_unlock_supported=0
+ 
+ # LMKD
+ ro.lmk.use_psi=false

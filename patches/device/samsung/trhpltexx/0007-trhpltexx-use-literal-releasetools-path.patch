@@ -1,0 +1,24 @@
+From 21bffce3df67940d54c12827c03e3bee77d4ee59 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 10 Dec 2026 00:33:07 +0800
+Subject: [PATCH 9/9] trhpltexx: use literal releasetools path
+
+BoardConfigCommon.mk sets LOCAL_PATH := device/samsung/trelte-common, so
+$(LOCAL_PATH)/releasetools pointed at a non-existent dir and the N910U
+installer guard was not added by the build (it was only present in
+repackaged zips). Use the literal path so every build carries the guard.
+---
+ BoardConfig.mk | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index 9ea8169..b8c17d5 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -34,4 +34,5 @@ TARGET_OTA_ASSERT_DEVICE := trhpltexx,trhplte
+ 
+ # Inherit common board flags
+ include device/samsung/trelte-common/BoardConfigCommon.mk
+-TARGET_RELEASETOOLS_EXTENSIONS := $(LOCAL_PATH)/releasetools
++# literal path: BoardConfigCommon.mk (included above) sets LOCAL_PATH to trelte-common
++TARGET_RELEASETOOLS_EXTENSIONS := device/samsung/trhpltexx/releasetools

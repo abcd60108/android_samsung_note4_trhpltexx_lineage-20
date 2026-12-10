@@ -1,0 +1,30 @@
+From ec00d483fdf94f54b8cd8cd143557c42c0261258 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 10 Dec 2026 00:07:19 +0800
+Subject: [PATCH 10/13] trelte-common: use literal path for vendor sepolicy dir
+
+BOARD_VENDOR_SEPOLICY_DIRS is first assigned with += in samsung_slsi
+sepolicy.mk, so it is a recursively expanded variable and $(LOCAL_PATH)
+was expanded inside system/sepolicy/Android.mk. The make-built
+file_contexts.bin (used to label system.img) therefore lacked the
+device file_contexts: HALs and daemons were labeled vendor_file.
+---
+ BoardConfigCommon.mk | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 2b07923..cbb1562 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -263,7 +263,10 @@ BOARD_USE_SEIREN_AUDIO := true
+ # policy in sepolicy/ is kept for reference only)
+ BOARD_SEPOLICY_TEE_FLAVOR := mobicore
+ include device/samsung_slsi/sepolicy/sepolicy.mk
+-BOARD_VENDOR_SEPOLICY_DIRS += $(LOCAL_PATH)/sepolicy-los20/vendor
++# literal path: BOARD_VENDOR_SEPOLICY_DIRS is a recursive var (first set with +=),
++# so $(LOCAL_PATH) would expand later to system/sepolicy and file_contexts.bin
++# (make-built, labels system.img) silently lost the device file_contexts.
++BOARD_VENDOR_SEPOLICY_DIRS += device/samsung/trelte-common/sepolicy-los20/vendor
+ SELINUX_IGNORE_NEVERALLOWS := true
+ 
+ # Sensors
