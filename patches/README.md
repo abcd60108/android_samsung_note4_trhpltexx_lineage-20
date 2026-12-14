@@ -6,7 +6,19 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` diagnostic build adds two TEST ONLY commits, kept in separate `test-only-r4/` subfolders (see below).
+The later `r4` and `r5` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` and `test-only-r5/` subfolders (see below).
+
+## r5 (2026-12-15): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261215-UNOFFICIAL-trhpltexx-enforcing.zip`. r4 (fingerprint off) still froze right after the modem
+boot daemon reached `lli_xmit_boot: check [BOOTROM] link connected` (with /efs now mounted it continues the CP firmware
+download; in r2 it stopped there with an EFS error). r5 keeps the r4 test patches and adds two more, which
+**must be reverted before any final release** (together with the r4 test patches and logpersist):
+
+- `device/samsung/trhpltexx/test-only-r5/0009`: modem boot daemon (cbd / `cpboot-daemon`) never started (no start on
+  `ro.modemloader.done`, no restart on boot_completed, no `onrestart` from ril-daemon). No calls or mobile data in this build.
+- `device/samsung/trelte-common/test-only-r5/0017`: `sys.usb.config=mtp,adb` already on `apexd.status=activated`
+  (~1.5 s before `on boot`) so adb is reachable before a freeze.
 
 ## r4 (2026-12-14, `-r2` build): diagnostic test build - TEST ONLY
 

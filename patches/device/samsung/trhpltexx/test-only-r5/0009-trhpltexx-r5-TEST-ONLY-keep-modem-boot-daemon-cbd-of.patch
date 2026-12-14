@@ -1,0 +1,58 @@
+From f410c8ca4ec2196b0dc058bdd9bbeb0753d44208 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 15 Dec 2026 07:10:25 +0800
+Subject: [PATCH] trhpltexx: r5 TEST ONLY - keep modem boot daemon (cbd) off
+
+r3 and r4 (fingerprint off) still froze ~2 s after zygote start; the CP
+boot daemon had just reached 'lli_xmit_boot: check [BOOTROM] link
+connected' (r2 stopped right there with an EFS error, r3 has /efs and
+continues the firmware download). For this diagnostic build only, cbd is
+never started: no start on ro.modemloader.done, no restart on
+boot_completed, no onrestart from ril-daemon. rild still runs.
+Revert before the final release.
+---
+ rootdir/etc/init.baseband.rc | 7 +++++--
+ rootdir/rild.rc              | 3 ++-
+ 2 files changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/rootdir/etc/init.baseband.rc b/rootdir/etc/init.baseband.rc
+index 16fbeb7..083c940 100644
+--- a/rootdir/etc/init.baseband.rc
++++ b/rootdir/etc/init.baseband.rc
+@@ -41,7 +41,9 @@ service cpboot-daemon /vendor/bin/hw/cbd -d -t xmm72xx_lli -b l -m l -p 13
+ 	disabled
+ 	
+ on property:ro.modemloader.done=1
+-    start cpboot-daemon
++    # N910U r5 TEST BUILD ONLY: modem boot daemon (cbd) kept off to check whether
++    # the CP firmware download causes the boot freeze seen in r3/r4.
++    # start cpboot-daemon
+     start ril-daemon
+ 	
+ on post-fs-data
+@@ -60,5 +62,6 @@ on property:sys.boot_completed=1
+     restorecon /data/data/com.android.providers.telephony/shared_prefs
+ 
+     # restart RIL <--> modem stack to account for new locations
+-    restart cpboot-daemon
++    # N910U r5 TEST BUILD ONLY: cbd kept off
++    # restart cpboot-daemon
+     restart ril-daemon
+\ No newline at end of file
+diff --git a/rootdir/rild.rc b/rootdir/rild.rc
+index fb14ee8..fc87eb7 100644
+--- a/rootdir/rild.rc
++++ b/rootdir/rild.rc
+@@ -7,7 +7,8 @@ service ril-daemon /vendor/bin/hw/rild -c 1 -l ${rild.libpath}
+     user radio
+     group radio cache inet misc audio sdcard_r sdcard_rw log vpn system readproc wakelock
+     capabilities BLOCK_SUSPEND NET_ADMIN NET_RAW
+-	onrestart restart cpboot-daemon
++    # N910U r5 TEST BUILD ONLY: cbd kept off (restart would start it)
++    # onrestart restart cpboot-daemon
+ 
+ # Radio daemon for SIM 2
+ service ril-daemon1 /vendor/bin/hw/rild -c 2 -l ${rild.libpath2}
+-- 
+2.47.3
+

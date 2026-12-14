@@ -1,0 +1,31 @@
+From d1581ea6a9a663f482d11b0fd63b0340bc8bcdc9 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 15 Dec 2026 07:10:25 +0800
+Subject: [PATCH] trelte-common: r5 TEST ONLY - start adb as soon as the adbd
+ APEX is active
+
+Set sys.usb.config=mtp,adb on apexd.status=activated (post-fs-data,
+~1.5 s before 'on boot') so adb is reachable before a freeze.
+Revert before the final release.
+---
+ rootdir/etc/init.universal5433.usb.rc | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/rootdir/etc/init.universal5433.usb.rc b/rootdir/etc/init.universal5433.usb.rc
+index 4ff7346..7d85a54 100644
+--- a/rootdir/etc/init.universal5433.usb.rc
++++ b/rootdir/etc/init.universal5433.usb.rc
+@@ -347,3 +347,10 @@ on property:sys.usb.ffs.ready=1 && property:sys.usb.config=mtp,conn_gadget,adb
+ # Must be removed for the final release.
+ on boot
+     setprop sys.usb.config mtp,adb
++
++# N910U r5 TEST BUILD ONLY: bring adb up earlier, as soon as the adbd APEX is
++# active (post-fs-data, ~1.5 s before 'on boot'), so it is reachable before
++# a freeze. Must be removed for the final release.
++on property:apexd.status=activated
++    setprop sys.usb.ffs.aio_compat 1
++    setprop sys.usb.config mtp,adb
+-- 
+2.47.3
+
