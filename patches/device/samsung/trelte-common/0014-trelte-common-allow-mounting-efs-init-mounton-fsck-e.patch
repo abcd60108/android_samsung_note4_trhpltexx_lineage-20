@@ -1,0 +1,74 @@
+From fb6ed4f85e9debb374723690fb301f6deaf94087 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 10 Dec 2026 22:19:22 +0800
+Subject: [PATCH 14/15] trelte-common: allow mounting /efs (init mounton,
+ fsck), efs nofail
+
+r2 boot log: init 'avc: denied { mounton } path=/efs efs_file' and fsck
+denied on efs_block_device -> '__mount(.../EFS,/efs)=-1: Permission denied'
+-> 'mount_all /vendor/etc/fstab.universal5433 ... failed: queue_fs_event()
+failed: Invalid code: -1'. ro.crypto.state was never set, so neither the
+'nonencrypted' trigger nor any 'zygote-start && ro.crypto.state=...' action
+ran: zygote/system_server never started (endless boot animation).
+
+- init: efs_file:dir mounton (as in the 18.1 policy of this device)
+- fsck: rw on efs_block_device (fstab 'check' on EFS)
+- init: setattr on sysfs nodes chowned/chmodded by the vendor rc files
+- fstab: EFS 'nofail' so a future /efs mount problem cannot block
+  zygote again (mount still attempted; failure only logged)
+---
+ rootdir/etc/fstab.universal5433 |  2 +-
+ sepolicy-los20/vendor/fsck.te   |  3 +++
+ sepolicy-los20/vendor/init.te   | 17 +++++++++++++++++
+ 3 files changed, 21 insertions(+), 1 deletion(-)
+ create mode 100644 sepolicy-los20/vendor/fsck.te
+ create mode 100644 sepolicy-los20/vendor/init.te
+
+diff --git a/rootdir/etc/fstab.universal5433 b/rootdir/etc/fstab.universal5433
+index 2281da4..bd19cf7 100644
+--- a/rootdir/etc/fstab.universal5433
++++ b/rootdir/etc/fstab.universal5433
+@@ -7,7 +7,7 @@
+ /dev/block/platform/15540000.dwmmc0/by-name/BOOT			/boot   	emmc	defaults																					recoveryonly
+ /dev/block/platform/15540000.dwmmc0/by-name/RECOVERY 		/recovery 	emmc	defaults																					recoveryonly
+ /dev/block/platform/15540000.dwmmc0/by-name/SYSTEM			/system		ext4	ro,noatime,barrier=1,discard																recoveryonly
+-/dev/block/platform/15540000.dwmmc0/by-name/EFS				/efs		ext4	nosuid,nodev,noatime,noauto_da_alloc,discard,journal_async_commit,data=ordered,errors=panic	wait,check
++/dev/block/platform/15540000.dwmmc0/by-name/EFS				/efs		ext4	nosuid,nodev,noatime,noauto_da_alloc,discard,journal_async_commit,data=ordered,errors=panic	wait,check,nofail
+ /dev/block/platform/15540000.dwmmc0/by-name/CACHE			/cache		ext4	noatime,nosuid,nodev,discard,noauto_da_alloc,journal_async_commit,errors=panic				wait,check
+ /dev/block/platform/15540000.dwmmc0/by-name/USERDATA		/data		ext4	noatime,nosuid,nodev,discard,noauto_da_alloc,journal_async_commit,errors=panic				wait,check,length=-16384,reservedsize=128M
+ 
+diff --git a/sepolicy-los20/vendor/fsck.te b/sepolicy-los20/vendor/fsck.te
+new file mode 100644
+index 0000000..cad0983
+--- /dev/null
++++ b/sepolicy-los20/vendor/fsck.te
+@@ -0,0 +1,3 @@
++# LOS20 n910u: e2fsck of the EFS partition before mounting /efs
++# (fstab flag "check"), as on LineageOS 18.1 for this device.
++allow fsck efs_block_device:blk_file rw_file_perms;
+diff --git a/sepolicy-los20/vendor/init.te b/sepolicy-los20/vendor/init.te
+new file mode 100644
+index 0000000..28ea55f
+--- /dev/null
++++ b/sepolicy-los20/vendor/init.te
+@@ -0,0 +1,17 @@
++# LOS20 n910u: mount the EFS partition on /efs (fstab.universal5433).
++# Without this, fs_mgr_mount_all fails (EACCES on /efs), returns -1, so
++# ro.crypto.state is never set and neither "nonencrypted" nor any
++# "zygote-start && ro.crypto.state=..." action runs: zygote never starts
++# and the boot animation loops forever.
++allow init efs_file:dir mounton;
++
++# chown/chmod of sysfs nodes done by the vendor init rc files
++# (sensors, power, sec switch, wifi); denied on 3.10 otherwise.
++allow init {
++    sysfs
++    sysfs_sensors
++    sysfs_sensors_writable
++    sysfs_power_writable
++    sysfs_sec_switch
++    sysfs_wifi_writable
++}:file setattr;
+-- 
+2.47.3
+

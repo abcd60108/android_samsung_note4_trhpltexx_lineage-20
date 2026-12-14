@@ -4,8 +4,19 @@
 one subfolder per project, unsquashed (one patch file per commit), in apply order.
 Apply inside the matching source tree with `git am`.
 
-Updated 2026-12-10 (Taipei) to include all local commits up to the `r2` build
-(`lineage-20.0-20261210-UNOFFICIAL-r2-trhpltexx-enforcing.zip`).
+Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
+(`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
+
+## r3 (2026-12-14): boot hang fix
+
+- `device/samsung/trelte-common` 0014: root cause of the endless boot animation in r2. SELinux denied init
+  `mounton` on `/efs` (and fsck access to the EFS block device), so `mount_all` returned
+  `FS_MGR_MNTALL_FAIL` (-1), `ro.crypto.state` was never set, and no `zygote-start && ro.crypto.state=...`
+  action ran (zygote/system_server never started). Allows the mount, adds init setattr on vendor sysfs nodes,
+  and marks EFS `nofail` in the fstab so a future /efs problem cannot block boot.
+- `device/samsung/trelte-common` 0015: labels the Bluetooth audio provider registered by the audio HAL in
+  vndservicemanager (`hal_bluetooth_audio_vndservice`) and `dontaudit`s the harmless
+  `/system/bin/mediaserver` access probes.
 
 ## Overview
 
@@ -13,7 +24,7 @@ Updated 2026-12-10 (Taipei) to include all local commits up to the `r2` build
 |---|---|---|---|---|
 | `kernel/samsung/universal5433` | https://github.com/universal5433/android_kernel_samsung_universal5433 | `lineage-18.1` | `f82aa9085561a94894caabfe57de1f521f12f3b0` | 494 eBPF/BPF backport commits (list only) + 2 utsname + 6 own (+2 diagnostic, superseded) |
 | `system/core` | https://github.com/LineageOS/android_system_core | `lineage-20.0` | `c0500ffe2cc283d61f1e3db1b2c979bfbd9beb8c` | 2 |
-| `device/samsung/trelte-common` | https://github.com/universal5433/android_device_samsung_trelte-common | `lineage-18.1` | `007fa9484ed246b2ed1c8633950075b9f27b1e74` | 13 |
+| `device/samsung/trelte-common` | https://github.com/universal5433/android_device_samsung_trelte-common | `lineage-18.1` | `007fa9484ed246b2ed1c8633950075b9f27b1e74` | 15 |
 | `device/samsung/trhpltexx` | https://github.com/universal5433/android_device_samsung_trhpltexx | `lineage-18.1` | `d1e3d0224202c5d84815f2acf75a1fd296e96233` | 7 |
 | `vendor/lineage` | https://github.com/LineageOS/android_vendor_lineage | `lineage-20.0` | `e855b46998626f60c437e3db091f009ba6ec4252` | 1 |
 | `hardware/samsung_slsi/exynos` | https://github.com/universal5433/android_hardware_samsung_slsi_exynos | `lineage-18.1` | `d2ca03b8870c849802595cb4d770baff4efa8a5f` | 2 |

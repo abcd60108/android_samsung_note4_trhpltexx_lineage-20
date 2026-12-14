@@ -1,0 +1,55 @@
+From 09bd28e733d30e2d2e696005a6624ace7d190e35 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Mon, 14 Dec 2026 21:40:03 +0800
+Subject: [PATCH 15/15] trelte-common: label BT audio provider vndservice,
+ silence mediaserver probe denials
+
+r2 boot log: hal_audio_default 'add' of
+android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default
+landed on default_android_vndservice; label it hal_bluetooth_audio_vndservice.
+Many domains faccessat(R_OK) /system/bin/mediaserver at start; harmless
+when denied, so dontaudit instead of allowing reads.
+---
+ sepolicy-los20/vendor/domain.te            | 6 ++++++
+ sepolicy-los20/vendor/hal_audio_default.te | 7 +++++++
+ sepolicy-los20/vendor/vndservice_contexts  | 1 +
+ 3 files changed, 14 insertions(+)
+ create mode 100644 sepolicy-los20/vendor/domain.te
+ create mode 100644 sepolicy-los20/vendor/hal_audio_default.te
+ create mode 100644 sepolicy-los20/vendor/vndservice_contexts
+
+diff --git a/sepolicy-los20/vendor/domain.te b/sepolicy-los20/vendor/domain.te
+new file mode 100644
+index 0000000..1afe6a8
+--- /dev/null
++++ b/sepolicy-los20/vendor/domain.te
+@@ -0,0 +1,6 @@
++# LOS20 n910u: almost every early process (vendor_init, bpfloader, apexd,
++# odsign, vdc, fsck, bootanim, hal_audio, ...) probes /system/bin/mediaserver
++# with faccessat(R_OK) right after start. The probe is harmless when denied
++# (nothing executes or opens it), so silence the audit noise instead of
++# granting read access to mediaserver_exec.
++dontaudit domain mediaserver_exec:file { read getattr };
+diff --git a/sepolicy-los20/vendor/hal_audio_default.te b/sepolicy-los20/vendor/hal_audio_default.te
+new file mode 100644
+index 0000000..45afaee
+--- /dev/null
++++ b/sepolicy-los20/vendor/hal_audio_default.te
+@@ -0,0 +1,7 @@
++# LOS20 n910u: the audio HAL process also hosts the Bluetooth audio provider
++# and registers it with vndservicemanager (r2 boot log: avc denied { add }
++# name=android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default
++# tcontext=default_android_vndservice). Give it its own vndservice label.
++type hal_bluetooth_audio_vndservice, vndservice_manager_type;
++vndbinder_use(hal_audio_default)
++add_service(hal_audio_default, hal_bluetooth_audio_vndservice)
+diff --git a/sepolicy-los20/vendor/vndservice_contexts b/sepolicy-los20/vendor/vndservice_contexts
+new file mode 100644
+index 0000000..4270925
+--- /dev/null
++++ b/sepolicy-los20/vendor/vndservice_contexts
+@@ -0,0 +1 @@
++android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default u:object_r:hal_bluetooth_audio_vndservice:s0
+-- 
+2.47.3
+
