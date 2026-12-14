@@ -6,6 +6,20 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
+The later `r4` diagnostic build adds two TEST ONLY commits, kept in separate `test-only-r4/` subfolders (see below).
+
+## r4 (2026-12-14, `-r2` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261214-UNOFFICIAL-r2-trhpltexx-enforcing.zip`. r3 froze about 2 s after zygote started; the Validity
+fingerprint daemon (TEE + SPI DMA) was the last thing active. These two patches exist only to narrow that down and
+**must be reverted before any final release** (together with the logpersist bring-up props):
+
+- `device/samsung/trelte-common/test-only-r4/0016`: fingerprint stack left out (vcsFPService disabled, fingerprint@2.1
+  service, universal5433 fingerprint HAL, ValidityService and the feature xml not built); adb on at boot
+  (`persist.sys.usb.config=mtp,adb` plus an `on boot` `sys.usb.config=mtp,adb`).
+- `device/samsung/trhpltexx/test-only-r4/0008`: `WITH_ADB_INSECURE := true` (`ro.adb.secure=0`, adb without authorization).
+
+Apply them after the normal series only to reproduce the r4 build.
 
 ## r3 (2026-12-14): boot hang fix
 

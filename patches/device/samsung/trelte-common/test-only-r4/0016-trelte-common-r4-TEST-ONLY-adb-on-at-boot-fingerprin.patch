@@ -1,0 +1,96 @@
+From ee3ab98d98f046234d96059b218d2f16618b3702 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Mon, 14 Dec 2026 22:52:29 +0800
+Subject: [PATCH] trelte-common: r4 TEST ONLY - adb on at boot, fingerprint
+ stack off
+
+r3 froze ~2 s after zygote start; the Validity fingerprint daemon was the
+last thing active (TEE + SPI DMA). For this diagnostic build only:
+- leave out vcsFPService (disabled), fingerprint@2.1-service, the
+  universal5433 fingerprint HAL, ValidityService and the feature xml
+- persist.sys.usb.config=mtp,adb and an 'on boot' sys.usb.config=mtp,adb
+  so logcat/dmesg can be read over adb while the boot hangs
+Revert before the final release (with logpersist).
+---
+ device-common.mk                      | 10 +++++++++-
+ rootdir/etc/init.universal5433.rc     |  2 ++
+ rootdir/etc/init.universal5433.usb.rc |  7 +++++++
+ system.prop                           |  4 ++++
+ 4 files changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/device-common.mk b/device-common.mk
+index 04c83de..2793fe2 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -112,11 +112,20 @@ PRODUCT_PACKAGES += \
+     android.hardware.drm-service.clearkey
+ 
+ # Fingerprint
++# N910U r4 TEST BUILD ONLY: the Validity fingerprint stack (vcsFPService,
++# vendor.fps_hal, ValidityService, feature xml) is left out to check whether
++# it causes the system freeze seen in r3. Set to false (or remove) to restore.
++N910U_TEST_NO_FINGERPRINT := true
++ifneq ($(N910U_TEST_NO_FINGERPRINT),true)
+ PRODUCT_PACKAGES += \
+     android.hardware.biometrics.fingerprint@2.1-service \
+     fingerprint.universal5433 \
+     ValidityService
+ 
++PRODUCT_COPY_FILES += \
++    frameworks/native/data/etc/android.hardware.fingerprint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.fingerprint.xml
++endif
++
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/validityservice/etc/permissions/privapp-permissions-validityservice.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-validityservice.xml
+ 
+@@ -277,7 +286,6 @@ PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.hardware.camera.flash-autofocus.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.flash-autofocus.xml \
+     frameworks/native/data/etc/android.hardware.camera.front.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.front.xml \
+     frameworks/native/data/etc/android.hardware.ethernet.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.ethernet.xml \
+-    frameworks/native/data/etc/android.hardware.fingerprint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.fingerprint.xml \
+     frameworks/native/data/etc/android.hardware.location.gps.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.location.gps.xml \
+     frameworks/native/data/etc/android.hardware.opengles.aep.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.opengles.aep.xml \
+     frameworks/native/data/etc/android.hardware.sensor.accelerometer.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.accelerometer.xml \
+diff --git a/rootdir/etc/init.universal5433.rc b/rootdir/etc/init.universal5433.rc
+index cd1401f..a646d48 100644
+--- a/rootdir/etc/init.universal5433.rc
++++ b/rootdir/etc/init.universal5433.rc
+@@ -807,6 +807,8 @@ service lhd /system/vendor/bin/lhd /system/vendor/etc/lhd.conf
+ # SENSOR FRAMEWORK : starts fingerprintService
+ service vcsFPService /vendor/bin/vcsFPService
+     class late_start
++    # N910U r4 TEST BUILD ONLY: fingerprint daemon kept off (r3 freeze check)
++    disabled
+     user root
+     group system input wakelock readproc
+ 
+diff --git a/rootdir/etc/init.universal5433.usb.rc b/rootdir/etc/init.universal5433.usb.rc
+index eb65d32..4ff7346 100644
+--- a/rootdir/etc/init.universal5433.usb.rc
++++ b/rootdir/etc/init.universal5433.usb.rc
+@@ -340,3 +340,10 @@ on property:sys.usb.ffs.ready=1 && property:sys.usb.config=mtp,conn_gadget,adb
+     write /sys/class/android_usb/android0/bDeviceClass 0
+     write /sys/class/android_usb/android0/enable 1
+     setprop sys.usb.state ${sys.usb.config}
++
++# N910U r4 TEST BUILD ONLY: force adb on at boot (with ro.adb.secure=0) so
++# logcat/dmesg can be read over USB while the boot animation hangs, even if
++# an older persisted persist.sys.usb.config value says otherwise.
++# Must be removed for the final release.
++on boot
++    setprop sys.usb.config mtp,adb
+diff --git a/system.prop b/system.prop
+index 1ee7f40..b4d7fe8 100755
+--- a/system.prop
++++ b/system.prop
+@@ -72,3 +72,7 @@ persist.logd.logpersistd.size=16
+ # lines/s at boot, flooding logd and rotating every other log away.
+ # Only let fatal messages through for that tag.
+ log.tag.Sensors=F
++
++# N910U r4 TEST BUILD ONLY: adb on by default (remove for final release,
++# together with logpersist above and WITH_ADB_INSECURE in lineage_trhpltexx.mk)
++persist.sys.usb.config=mtp,adb
+-- 
+2.47.3
+

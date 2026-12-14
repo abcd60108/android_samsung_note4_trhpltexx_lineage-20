@@ -1,0 +1,29 @@
+From 17b4873e497e5aea4e10c35f66b8f59d6641cbf0 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Mon, 14 Dec 2026 22:52:29 +0800
+Subject: [PATCH] trhpltexx: r4 TEST ONLY - WITH_ADB_INSECURE (ro.adb.secure=0)
+
+adb without authorization for boot-hang debugging. Revert before the
+final release.
+---
+ lineage_trhpltexx.mk | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/lineage_trhpltexx.mk b/lineage_trhpltexx.mk
+index a1681d1..5693d4c 100644
+--- a/lineage_trhpltexx.mk
++++ b/lineage_trhpltexx.mk
+@@ -18,6 +18,10 @@
+ $(call inherit-product, device/samsung/trhpltexx/device.mk)
+ $(call inherit-product, device/samsung/trelte-common/device-common.mk)
+ 
++# N910U r4 TEST BUILD ONLY: ro.adb.secure=0 (adb without authorization) for
++# boot-hang debugging. Must be removed for the final release.
++WITH_ADB_INSECURE := true
++
+ # Inherit some common LineageOS stuff.
+ $(call inherit-product, vendor/lineage/config/common_full_phone.mk)
+ 
+-- 
+2.47.3
+
