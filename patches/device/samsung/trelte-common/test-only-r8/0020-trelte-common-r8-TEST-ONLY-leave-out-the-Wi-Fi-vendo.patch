@@ -1,0 +1,34 @@
+From 17568f39f55f52d165f4c14323a80a0343776931 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 15 Dec 2026 22:27:02 +0800
+Subject: [PATCH] trelte-common: r8 TEST ONLY - leave out the Wi-Fi vendor HAL
+ (android.hardware.wifi@1.0-service)
+
+---
+ device-common.mk | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/device-common.mk b/device-common.mk
+index 77ab184..297175b 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -386,8 +386,15 @@ PRODUCT_PACKAGES += \
+     android.hardware.usb@1.0-service.basic
+ 
+ # Wifi
++# N910U r8 TEST BUILD ONLY: android.hardware.wifi@1.0-service (vendor.wifi_hal_legacy)
++# left out to check whether starting the Wi-Fi vendor HAL triggers the boot
++# freeze seen in r3-r7. Restore for release.
++N910U_TEST_NO_WIFI_HAL := true
++ifneq ($(N910U_TEST_NO_WIFI_HAL),true)
++PRODUCT_PACKAGES += \
++    android.hardware.wifi@1.0-service
++endif
+ PRODUCT_PACKAGES += \
+-    android.hardware.wifi@1.0-service \
+     macloader \
+     wifiloader \
+     hostapd \
+-- 
+2.47.3
+

@@ -6,7 +6,19 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r7` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r7/` subfolders (see below).
+The later `r4` to `r8` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r8/` subfolders (see below).
+
+## r8 (2026-12-15, `-r4` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261215-UNOFFICIAL-r4-trhpltexx-enforcing.zip`. With 0.2 s log writeback, r7 showed the freeze comes
+within ~0.15-0.6 s after the Wi-Fi vendor HAL starts (`WifiVendorHal: Vendor Hal started successfully`, then the
+`firmware_path` write and `Unknown iface name: wlan0`), not right after `StartWifi`; the same was seen in the one r6 boot
+that logged that far. r8 keeps all r4-r7 test patches and adds one more, which **must be reverted before any final
+release** (together with the r4-r7 test patches and logpersist):
+
+- `device/samsung/trelte-common/test-only-r8/0020`: `android.hardware.wifi@1.0-service` (`vendor.wifi_hal_legacy`) left out
+  of PRODUCT_PACKAGES, so the Wi-Fi vendor HAL, its rc and its VINTF fragment are not installed (the HAL is optional in
+  the framework compatibility matrices). No Wi-Fi in this build.
 
 ## r7 (2026-12-15, `-r3` build): diagnostic test build - TEST ONLY
 
