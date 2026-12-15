@@ -1,0 +1,88 @@
+From ad659eb964ae4b387ee09daafc829fa31c4bd503 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 15 Dec 2026 19:19:24 +0800
+Subject: [PATCH] trelte-common: r6 TEST ONLY - wifiloader off, hang->panic
+ sysctls, 1 s writeback
+
+---
+ rootdir/etc/init.universal5433.rc    | 17 +++++++++++++++++
+ rootdir/etc/init.wifi.rc             |  4 ++++
+ sepolicy-los20/vendor/genfs_contexts |  5 +++++
+ sepolicy-los20/vendor/vendor_init.te |  3 +++
+ 4 files changed, 29 insertions(+)
+ create mode 100644 sepolicy-los20/vendor/genfs_contexts
+ create mode 100644 sepolicy-los20/vendor/vendor_init.te
+
+diff --git a/rootdir/etc/init.universal5433.rc b/rootdir/etc/init.universal5433.rc
+index a646d48..222dacd 100644
+--- a/rootdir/etc/init.universal5433.rc
++++ b/rootdir/etc/init.universal5433.rc
+@@ -6,6 +6,17 @@ import /system/vendor/etc/init/hw/init.power.rc
+ 
+ on early-init
+     mount debugfs /sys/kernel/debug /sys/kernel/debug
++
++    # N910U r6 TEST BUILD ONLY: turn a hang into a kernel panic (so the
++    # bootloader reboots/upload mode and last_kmsg keeps the reason) and flush
++    # dirty pages every second so persisted logs survive a hard freeze.
++    # (hung_task_* are set in 'on init' below, because the system init.rc
++    # writes hung_task_timeout_secs 0 in its own 'on init'.) Remove for release.
++    write /proc/sys/kernel/softlockup_panic 1
++    write /proc/sys/kernel/panic_on_oops 1
++    write /proc/sys/kernel/panic 5
++    write /proc/sys/vm/dirty_expire_centisecs 100
++    write /proc/sys/vm/dirty_writeback_centisecs 100
+ 	
+     # ZRAM setup
+     write /sys/block/zram0/comp_algorithm lz4
+@@ -13,6 +24,12 @@ on early-init
+     write /sys/block/zram0/max_comp_streams 8
+ 
+ on init
++    # N910U r6 TEST BUILD ONLY: panic if a task is stuck in D state for 20 s
++    # (runs after the system init.rc 'on init', which sets the timeout to 0).
++    # Remove for release.
++    write /proc/sys/kernel/hung_task_timeout_secs 20
++    write /proc/sys/kernel/hung_task_panic 1
++
+ 
+     # RIL <-> audioserver comm
+     chmod 0644 /proc/cmdline
+diff --git a/rootdir/etc/init.wifi.rc b/rootdir/etc/init.wifi.rc
+index a275fd2..d06b9f3 100644
+--- a/rootdir/etc/init.wifi.rc
++++ b/rootdir/etc/init.wifi.rc
+@@ -75,6 +75,10 @@ service macloader /vendor/bin/macloader
+ service wifiloader /vendor/bin/wifiloader
+     class main
+     oneshot
++    # N910U r6 TEST BUILD ONLY: wifiloader kept off (no deferred initcalls,
++    # no free_initmem, no bcmdhd) to check whether it causes the boot freeze
++    # seen in r3/r4/r5. Wi-Fi will not work in this build. Remove for release.
++    disabled
+ 
+ on property:init.svc.macloader=stopped
+     chown system root /data/.cid.info
+diff --git a/sepolicy-los20/vendor/genfs_contexts b/sepolicy-los20/vendor/genfs_contexts
+new file mode 100644
+index 0000000..7bb8570
+--- /dev/null
++++ b/sepolicy-los20/vendor/genfs_contexts
+@@ -0,0 +1,5 @@
++# N910U r6 TEST BUILD ONLY: label the extra panic / writeback sysctls that
++# init.universal5433.rc writes in early-init (vendor_init). Remove for release.
++genfscon proc /sys/kernel/softlockup_panic u:object_r:proc_panic:s0
++genfscon proc /sys/kernel/panic u:object_r:proc_panic:s0
++genfscon proc /sys/vm/dirty_writeback_centisecs u:object_r:proc_dirty:s0
+diff --git a/sepolicy-los20/vendor/vendor_init.te b/sepolicy-los20/vendor/vendor_init.te
+new file mode 100644
+index 0000000..3b245f4
+--- /dev/null
++++ b/sepolicy-los20/vendor/vendor_init.te
+@@ -0,0 +1,3 @@
++# N910U r6 TEST BUILD ONLY: let vendor_init write the hang-panic and
++# writeback sysctls from init.universal5433.rc. Remove for release.
++allow vendor_init { proc_hung_task proc_panic proc_dirty }:file w_file_perms;
+-- 
+2.47.3
+

@@ -6,7 +6,24 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` and `r5` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` and `test-only-r5/` subfolders (see below).
+The later `r4`, `r5` and `r6` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/`, `test-only-r5/` and `test-only-r6/` subfolders (see below).
+
+## r6 (2026-12-15, `-r2` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261215-UNOFFICIAL-r2-trhpltexx-enforcing.zip`. r5 (modem boot daemon off) still froze. The last kernel
+activity before the freeze in r3 was `wifiloader` running the deferred initcalls of the built-in bcmdhd driver and
+then `free_initmem()` (528 KB freed ~0.9 s before the freeze). r6 keeps the r4 and r5 test patches and adds one more,
+which **must be reverted before any final release** (together with the r4/r5 test patches and logpersist):
+
+- `device/samsung/trelte-common/test-only-r6/0018`:
+  - `wifiloader` service `disabled` (no deferred initcalls, no `free_initmem()`, no bcmdhd). No Wi-Fi in this build.
+  - `on early-init`: `kernel.softlockup_panic=1`, `kernel.panic_on_oops=1`, `kernel.panic=5`,
+    `vm.dirty_expire_centisecs=100`, `vm.dirty_writeback_centisecs=100` (persisted logs reach eMMC within ~1 s).
+  - `on init`: `kernel.hung_task_timeout_secs=20`, `kernel.hung_task_panic=1` (must run after the system
+    `init.rc` `on init`, which sets the timeout to 0).
+  - vendor `genfs_contexts` (`kernel/softlockup_panic`, `kernel/panic` -> `proc_panic`,
+    `vm/dirty_writeback_centisecs` -> `proc_dirty`) and `vendor_init.te` write access to
+    `proc_hung_task proc_panic proc_dirty`.
 
 ## r5 (2026-12-15): diagnostic test build - TEST ONLY
 
