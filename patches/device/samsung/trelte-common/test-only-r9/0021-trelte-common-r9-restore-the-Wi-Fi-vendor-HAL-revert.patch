@@ -1,0 +1,35 @@
+From 3ea238a270d167d36506ad14d2e971482e841abd Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 15 Dec 2026 23:35:11 +0800
+Subject: [PATCH 21/22] trelte-common: r9 - restore the Wi-Fi vendor HAL
+ (revert r8 TEST ONLY 17568f3)
+
+r8 (no android.hardware.wifi@1.0-service) froze at the same step as r7, so the Wi-Fi vendor HAL is ruled out. wifiloader stays disabled (r6 TEST ONLY).
+---
+ device-common.mk | 9 +--------
+ 1 file changed, 1 insertion(+), 8 deletions(-)
+
+diff --git a/device-common.mk b/device-common.mk
+index 297175b..77ab184 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -386,15 +386,8 @@ PRODUCT_PACKAGES += \
+     android.hardware.usb@1.0-service.basic
+ 
+ # Wifi
+-# N910U r8 TEST BUILD ONLY: android.hardware.wifi@1.0-service (vendor.wifi_hal_legacy)
+-# left out to check whether starting the Wi-Fi vendor HAL triggers the boot
+-# freeze seen in r3-r7. Restore for release.
+-N910U_TEST_NO_WIFI_HAL := true
+-ifneq ($(N910U_TEST_NO_WIFI_HAL),true)
+-PRODUCT_PACKAGES += \
+-    android.hardware.wifi@1.0-service
+-endif
+ PRODUCT_PACKAGES += \
++    android.hardware.wifi@1.0-service \
+     macloader \
+     wifiloader \
+     hostapd \
+-- 
+2.47.3
+

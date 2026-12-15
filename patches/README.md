@@ -6,7 +6,26 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r8` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r8/` subfolders (see below).
+The later `r4` to `r9` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r9/` subfolders (see below).
+
+## r9 (2026-12-15, `-r5` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261215-UNOFFICIAL-r5-trhpltexx-enforcing.zip`. r8 (no Wi-Fi vendor HAL) still froze, at the same step as
+the r7 boot that got furthest: system_server enters boot phase 550 and LineageHardwareService asks the Lineage touch HAL for
+`IStylusMode`/`IGloveMode`; the HAL sends `hover_enable` and `glove_mode` to the FTS touch IC and the SoC hard-hangs 5-50 ms
+later (r8's last kernel line is a truncated `fts_touch 4-004`). The touch HAL's `IKeyDisabler` write to the touchkey
+`input1/enabled` sysfs node was also within the last 0.4 s in r7, r8 and one r6 boot. So the Wi-Fi vendor HAL is ruled out,
+and r9 tests the touch HAL instead:
+
+- `device/samsung/trelte-common/test-only-r9/0021`: reverts the r8 TEST ONLY patch (0020), so
+  `android.hardware.wifi@1.0-service` is installed again. wifiloader is still disabled (r6 TEST ONLY), so there is still no
+  Wi-Fi in this build.
+- `device/samsung/trelte-common/test-only-r9/0022` (**must be reverted before any final release**, together with the r4-r7
+  test patches and logpersist): `vendor.lineage.touch@1.0-service.samsung` left out of PRODUCT_PACKAGES
+  (`N910U_TEST_NO_TOUCH_HAL`), and its `vendor.lineage.touch` entry moved out of `manifest.xml` into `manifest_touch.xml`, which
+  is only added to `DEVICE_MANIFEST_FILE` when the HAL is built, so the device manifest does not declare a HAL that is not
+  there (the HAL is optional in the framework compatibility matrix). Touchscreen and touch keys still work through the kernel
+  drivers; only glove mode, stylus/hover and key-disable settings are unavailable.
 
 ## r8 (2026-12-15, `-r4` build): diagnostic test build - TEST ONLY
 

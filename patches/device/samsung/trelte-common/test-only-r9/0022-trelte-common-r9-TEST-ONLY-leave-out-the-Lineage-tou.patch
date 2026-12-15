@@ -1,0 +1,107 @@
+From d28bc1cc716fc33f69fb33e1eb4085f31399f711 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 15 Dec 2026 23:35:12 +0800
+Subject: [PATCH 22/22] trelte-common: r9 TEST ONLY - leave out the Lineage
+ touch HAL (vendor.lineage.touch@1.0-service.samsung)
+
+r7 and r8 both froze 5-50 ms after system_server (LineageHardwareService, boot phase 550) made the touch HAL send hover_enable/glove_mode to the FTS touch IC; r7/r8/r6 boots also had the IKeyDisabler write to the touchkey input 'enabled' sysfs node in the last 0.4 s. Leave the HAL and its device manifest entry (split out to manifest_touch.xml) out to test this. Touch and touch keys keep working through the kernel drivers. Revert before the final release, with the other TEST ONLY commits and logpersist.
+---
+ BoardConfigCommon.mk |  6 ++++++
+ device-common.mk     |  8 ++++++++
+ manifest.xml         | 17 -----------------
+ manifest_touch.xml   | 19 +++++++++++++++++++
+ 4 files changed, 33 insertions(+), 17 deletions(-)
+ create mode 100644 manifest_touch.xml
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index cbb1562..105c245 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -174,6 +174,12 @@ BOARD_HDMI_INCAPABLE := true
+ 
+ # Hidl
+ DEVICE_MANIFEST_FILE := $(LOCAL_PATH)/manifest.xml
++# N910U r9 TEST BUILD ONLY: the Lineage touch HAL entry lives in its own
++# manifest file so it can be left out together with the HAL (see
++# N910U_TEST_NO_TOUCH_HAL in device-common.mk). Merge back for release.
++ifneq ($(N910U_TEST_NO_TOUCH_HAL),true)
++DEVICE_MANIFEST_FILE += $(LOCAL_PATH)/manifest_touch.xml
++endif
+ PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE := true
+ 
+ # HWCServices
+diff --git a/device-common.mk b/device-common.mk
+index 77ab184..521687c 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -325,8 +325,16 @@ PRODUCT_PACKAGES += \
+     vendor.lineage.trust@1.0-service
+ 
+ # Touch
++# N910U r9 TEST BUILD ONLY: the Lineage touch HAL (vendor.lineage.touch@1.0-service.samsung:
++# glove mode, key disabler, stylus/hover) is left out, together with its device
++# manifest entry (manifest_touch.xml, see BoardConfigCommon.mk), to check whether
++# its FTS hover/glove and touchkey commands trigger the boot freeze seen in r7/r8.
++# Touch and touch keys still work through the kernel drivers. Restore for release.
++N910U_TEST_NO_TOUCH_HAL := true
++ifneq ($(N910U_TEST_NO_TOUCH_HAL),true)
+ PRODUCT_PACKAGES += \
+     vendor.lineage.touch@1.0-service.samsung
++endif
+ 
+ # Power
+ PRODUCT_PACKAGES += \
+diff --git a/manifest.xml b/manifest.xml
+index 9c80abb..7ff8a66 100644
+--- a/manifest.xml
++++ b/manifest.xml
+@@ -222,21 +222,4 @@
+             <instance>default</instance>
+         </interface>
+     </hal>
+-    <hal format="hidl">
+-        <name>vendor.lineage.touch</name>
+-        <transport>hwbinder</transport>
+-        <version>1.0</version>
+-        <interface>
+-            <name>IGloveMode</name>
+-            <instance>default</instance>
+-        </interface>
+-        <interface>
+-            <name>IKeyDisabler</name>
+-            <instance>default</instance>
+-        </interface>
+-        <interface>
+-            <name>IStylusMode</name>
+-            <instance>default</instance>
+-        </interface>
+-    </hal>
+ </manifest>
+diff --git a/manifest_touch.xml b/manifest_touch.xml
+new file mode 100644
+index 0000000..8928310
+--- /dev/null
++++ b/manifest_touch.xml
+@@ -0,0 +1,19 @@
++<manifest version="1.0" type="device">
++    <hal format="hidl">
++        <name>vendor.lineage.touch</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IGloveMode</name>
++            <instance>default</instance>
++        </interface>
++        <interface>
++            <name>IKeyDisabler</name>
++            <instance>default</instance>
++        </interface>
++        <interface>
++            <name>IStylusMode</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++</manifest>
+-- 
+2.47.3
+
