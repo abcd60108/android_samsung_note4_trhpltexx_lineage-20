@@ -1,0 +1,68 @@
+From 9f1c78af4487de7f953574f792d995c8c118414f Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 15 Dec 2026 21:20:28 +0800
+Subject: [PATCH] trelte-common: r7 TEST ONLY - hardware watchdog (watchdogd 2
+ 10), 0.2 s writeback
+
+---
+ device-common.mk                    |  4 ++++
+ rootdir/etc/init.universal5433.rc   |  5 +++--
+ rootdir/etc/n910u_test_watchdogd.rc | 13 +++++++++++++
+ 3 files changed, 20 insertions(+), 2 deletions(-)
+ create mode 100644 rootdir/etc/n910u_test_watchdogd.rc
+
+diff --git a/device-common.mk b/device-common.mk
+index 2793fe2..77ab184 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -417,3 +417,7 @@ $(call inherit-product, vendor/samsung/trelte-common/trelte-common-vendor.mk)
+ PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed-profile
+ PRODUCT_DEXPREOPT_SPEED_APPS += SystemUI Settings TrebuchetQuickStep
+ PRODUCT_ALWAYS_PREOPT_EXTRACTED_APK := true
++
++# N910U r7 TEST BUILD ONLY: hardware watchdog via AOSP watchdogd (remove for release)
++PRODUCT_COPY_FILES += \
++    device/samsung/trelte-common/rootdir/etc/n910u_test_watchdogd.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/n910u_test_watchdogd.rc
+diff --git a/rootdir/etc/init.universal5433.rc b/rootdir/etc/init.universal5433.rc
+index 222dacd..5bee82d 100644
+--- a/rootdir/etc/init.universal5433.rc
++++ b/rootdir/etc/init.universal5433.rc
+@@ -10,13 +10,14 @@ on early-init
+     # N910U r6 TEST BUILD ONLY: turn a hang into a kernel panic (so the
+     # bootloader reboots/upload mode and last_kmsg keeps the reason) and flush
+     # dirty pages every second so persisted logs survive a hard freeze.
++    # (r7: writeback every 0.2 s, pages older than 0.2 s.)
+     # (hung_task_* are set in 'on init' below, because the system init.rc
+     # writes hung_task_timeout_secs 0 in its own 'on init'.) Remove for release.
+     write /proc/sys/kernel/softlockup_panic 1
+     write /proc/sys/kernel/panic_on_oops 1
+     write /proc/sys/kernel/panic 5
+-    write /proc/sys/vm/dirty_expire_centisecs 100
+-    write /proc/sys/vm/dirty_writeback_centisecs 100
++    write /proc/sys/vm/dirty_expire_centisecs 20
++    write /proc/sys/vm/dirty_writeback_centisecs 20
+ 	
+     # ZRAM setup
+     write /sys/block/zram0/comp_algorithm lz4
+diff --git a/rootdir/etc/n910u_test_watchdogd.rc b/rootdir/etc/n910u_test_watchdogd.rc
+new file mode 100644
+index 0000000..f2b7d6f
+--- /dev/null
++++ b/rootdir/etc/n910u_test_watchdogd.rc
+@@ -0,0 +1,13 @@
++# N910U r7 TEST BUILD ONLY: arm the Exynos hardware watchdog (s3c2410-wdt)
++# with AOSP watchdogd, petting every 2 s with a 12 s timeout, so a hard SoC
++# hang resets the phone instead of freezing forever. Installed to
++# /system/etc/init so it runs as init (watchdogd_exec auto-transitions to the
++# watchdogd domain, which may open /dev/watchdog). Remove for release.
++service n910u_watchdogd /system/bin/watchdogd 2 10
++    user root
++    group root
++    seclabel u:r:watchdogd:s0
++    disabled
++
++on init
++    start n910u_watchdogd
+-- 
+2.47.3
+

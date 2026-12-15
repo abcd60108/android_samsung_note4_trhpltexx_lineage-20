@@ -1,0 +1,33 @@
+From 941f28c228c8f653ddf020978af6ca3f9953dd01 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 15 Dec 2026 21:27:12 +0800
+Subject: [PATCH] usb_notifier: r7 TEST ONLY - gadget-ready delay 15 s -> 5 s
+ (USB enumerates before the boot freeze)
+
+---
+ drivers/usb/notify/usb_notifier.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/notify/usb_notifier.c b/drivers/usb/notify/usb_notifier.c
+index 9755468006f..83b0f0b3bbf 100644
+--- a/drivers/usb/notify/usb_notifier.c
++++ b/drivers/usb/notify/usb_notifier.c
+@@ -465,7 +465,14 @@ static int usb_notifier_probe(struct platform_device *pdev)
+ 	if MUIC notify is called before usb composite is up, usb state UEVENT is not happened.
+ 	*/
+ 	INIT_DELAYED_WORK(&pdata->g_ndev.notify_ready_work, usbgadget_ready);
+-	schedule_delayed_work(&pdata->g_ndev.notify_ready_work, msecs_to_jiffies(15000));
++	/*
++	 * N910U r7 TEST BUILD ONLY: 15 s -> 5 s. With a cable present at boot the
++	 * VBUS event is held back until this work runs, so the gadget could only
++	 * connect at ~17.5 s uptime, which is exactly when the LOS20 boot freezes;
++	 * Windows then reports "Device Descriptor Request Failed". android_usb is
++	 * ready at ~2.5 s, so 5 s is still after the composite driver is up.
++	 */
++	schedule_delayed_work(&pdata->g_ndev.notify_ready_work, msecs_to_jiffies(5000));
+ 
+ 	dwc_lsi_notify.redriver_en_gpio = pdata->gpio_redriver_en;
+ 	dwc_lsi_notify.disable_control = pdata->can_diable_usb;
+-- 
+2.47.3
+

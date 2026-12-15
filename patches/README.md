@@ -6,7 +6,23 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4`, `r5` and `r6` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/`, `test-only-r5/` and `test-only-r6/` subfolders (see below).
+The later `r4` to `r7` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r7/` subfolders (see below).
+
+## r7 (2026-12-15, `-r3` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261215-UNOFFICIAL-r3-trhpltexx-enforcing.zip`. r6 (wifiloader off) still froze, always right after
+system_server's `StartWifi` (~17.4 s uptime), with or without a USB cable, and the hang/softlockup panics never fired.
+With a cable plugged in, Windows reported "Device Descriptor Request Failed": Samsung's usb_notifier holds the boot-time
+VBUS event back until a delayed work runs 15 s after probe (~17.5 s uptime), so the DWC3 controller never got its VBUS
+session before the freeze. r7 keeps the r4, r5 and r6 test patches and adds two more, which **must be reverted before any
+final release** (together with the r4/r5/r6 test patches and logpersist):
+
+- `kernel/samsung/universal5433/test-only-r7/0007`: `drivers/usb/notify/usb_notifier.c` gadget-ready delay 15 s -> 5 s,
+  so USB/adb enumerates at ~7.5 s, well before the freeze.
+- `device/samsung/trelte-common/test-only-r7/0019`:
+  - hardware watchdog: `/system/etc/init/n910u_test_watchdogd.rc` starts AOSP `watchdogd 2 10` (seclabel `watchdogd`)
+    in `on init`; the s3c2410 watchdog resets the phone ~12 s after a hard hang.
+  - `vm.dirty_expire_centisecs=20`, `vm.dirty_writeback_centisecs=20` (persisted logs reach eMMC within ~0.4 s).
 
 ## r6 (2026-12-15, `-r2` build): diagnostic test build - TEST ONLY
 
