@@ -6,7 +6,36 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r13/` subfolders (see below).
+The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r14/` subfolders (see below).
+
+## r14 (2026-12-17, first build of the day): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261217-UNOFFICIAL-trhpltexx-enforcing.zip` (kernel `#31`, kernel source `432cb43e71b`, on top of r13:
+kernel `746ccd45bc9`, trelte-common `b3ef0d2852f`). r13 (no boot animation) still froze, at 16.856 s (phase 520),
+with the 50 ms heartbeat regular up to 16.850 s. In r10-r13 the freeze always came 17-22 s into boot, inside the
+stock 40 s window in which the kernel holds MIF (memory bus) at 825 MHz and INT (internal bus) at 400 MHz, their
+top levels and top voltages. r14 holds both buses at a middle level instead:
+
+- `kernel/samsung/universal5433/test-only-r14/0001` (**must be removed before any final release**, together with the
+  other TEST ONLY commits and logpersist): `drivers/devfreq/exynos5_bus_mif.c` and `exynos5_bus_int.c`.
+  From driver probe until 120 s later, every devfreq target request is forced to MIF 543000 kHz (MIF_LV2) and
+  INT 267000 kHz (INT_LV2), after the thermal ceiling is applied, so the governor, PM QoS floors (boot floor,
+  BTS/display, GPU, thermal cold floors), thermal ceilings and sysfs min/max cannot move them. Voltages come from
+  the normal ASV table for those levels (plus the usual thermal cold offset). The boot floors are changed to the same
+  values for 120 s (stock: 825/400 MHz for 40 s). The pin is dropped early on reboot (so the stock 222/133 MHz reboot
+  setting still applies) and on suspend. After 120 s everything is stock again.
+  Log lines: `R14PIN mif=543000 int=267000 applied (mif now ..., hold 120000 ms)` and the same for int, then
+  `R14PIN released mif/int after 120000 ms`. While pinned, every change of the PM QoS minimum request is logged
+  (up to 64 lines per bus) as `R14PIN mif|int qos_min=... req=... held=...`, so the log shows when something
+  (for example the display BTS code) asked for more than the pin.
+  Note: the WQHD display bandwidth table (`distriction_wqhd` in `exynos5433_bus.c`) asks for INT 400 MHz with 4 or
+  more display layers and MIF 825 MHz with 6 layers. While pinned these requests are held back (and logged), so
+  display flicker/underrun during the first 120 s is possible and would not by itself be the freeze.
+  If the boot gets past ~22 s, top-level MIF/INT frequency/voltage is involved; if it still freezes at the same
+  point, bus frequency is unlikely.
+
+No trelte-common change in r14. Kept from r12/r13: the 50 ms heartbeat (`R12HB`/`R12HBT`) and
+`debug.sf.nobootanimation=1`. Everything else is as in r13.
 
 ## r13 (2026-12-16, `-r4` build): diagnostic test build - TEST ONLY
 
