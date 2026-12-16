@@ -6,7 +6,27 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r9` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r9/` subfolders (see below).
+The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r10/` subfolders (see below).
+
+## r10 (2026-12-16): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261216-UNOFFICIAL-trhpltexx-enforcing.zip`. r9 (no Lineage touch HAL) still froze in all four boots, at
+~22.2 s on the first boot after flashing and ~18.2 s on the next boots, the same times as r7/r8, whatever step
+system_server had reached (phase 500, 520 or 550). So the touch HAL is ruled out, and the freeze looks tied to a fixed
+point in time rather than to one userspace step. r10 tests CPU idle power saving instead:
+
+- `device/samsung/trelte-common/test-only-r10/0023`: reverts the r9 TEST ONLY patch (0022), so
+  `vendor.lineage.touch@1.0-service.samsung`, its rc and its `vendor.lineage.touch` manifest entry are back.
+- `device/samsung/trelte-common/test-only-r10/0024` (**must be reverted before any final release**, together with the
+  r4-r7 test patches and logpersist): the vendor rc `init.universal5433.rc` writes `enable_mask 0` to
+  `/sys/module/cpuidle_exynos5433/parameters/enable_mask` in `on early-init`. This clears the C2, AFTR, LPA and DSTOP bits,
+  so idle CPUs only execute WFI. The boot.img command line is not passed on by S-Boot (`buildvariant=userdebug` from the
+  image never shows up in `kernel command line`), so the sysfs write is used. The kernel logs
+  `set_enable_mask: val=0, enable_maks=0` when the write succeeds. The vendor rc runs as `vendor_init`, which may write
+  sysfs; `init` itself is not allowed to (neverallow).
+
+wifiloader is still disabled (r6 TEST ONLY), so there is still no Wi-Fi in this build. The Wi-Fi vendor HAL is present
+(restored in r9).
 
 ## r9 (2026-12-15, `-r5` build): diagnostic test build - TEST ONLY
 
