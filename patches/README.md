@@ -6,7 +6,29 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r12/` subfolders (see below).
+The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r13/` subfolders (see below).
+
+## r13 (2026-12-16, `-r4` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261216-UNOFFICIAL-r4-trhpltexx-enforcing.zip` (kernel `#30`; same kernel source as r12, `746ccd45bc9`,
+only the build counter went up). The r12 boot froze at 18.103 s (phase 550). The r12 heartbeats kept their 50 ms
+rhythm up to 18.050/18.055 s, 0.049 s before the persisted log ended, so the kernel timers/workqueues were still
+running when logging stopped. The stall therefore starts in userspace (logd included), unless everything stops at
+once right at the end. The boot animation keeps composing frames during that time, so r13 turns it off:
+
+- `device/samsung/trelte-common/test-only-r13/0026` (**must be removed before any final release**, together with the
+  other TEST ONLY commits and logpersist), commit `b3ef0d2852f`: appends `debug.sf.nobootanimation=1` to
+  `system.prop`, which `TARGET_SYSTEM_PROP` puts into `/system/build.prop`. In this LOS20 tree the `bootanimation`
+  process reads `debug.sf.nobootanimation` in `bootAnimationDisabled()` (`cmds/bootanimation/BootAnimationUtil.cpp`)
+  and, if it is > 0, logs "boot animation disabled" and exits without drawing (`bootanimation_main.cpp`).
+  `debug.` maps to `debug_prop`, and `domain.te` lets every domain read `debug_prop`. Expected on the device: the
+  boot screen stays black or frozen, and logcat shows `bootanim: boot animation disabled`. If the boot gets past
+  ~18 s, the boot animation / display composition is involved; if it still freezes at ~18 s, display is unlikely and
+  the next check is memory / bus frequency (MIF/INT).
+
+No kernel change in r13: the r12 50 ms heartbeat (`R12HB`/`R12HBT`) is kept unchanged. The r10 idle test stays
+reverted. Everything else is as in r12: watchdogd 2 10, USB gadget-ready delay 5 s, writeback 20/20, logpersist,
+wifiloader disabled (still no Wi-Fi), Wi-Fi vendor HAL and Lineage touch HAL present.
 
 ## r12 (2026-12-16, `-r3` build): diagnostic test build - TEST ONLY
 
