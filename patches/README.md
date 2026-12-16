@@ -6,7 +6,27 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r11/` subfolders (see below).
+The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r12/` subfolders (see below).
+
+## r12 (2026-12-16, `-r3` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261216-UNOFFICIAL-r3-trhpltexx-enforcing.zip` (kernel `#29`). The single r11 boot in the logs froze at
+17.50 s (phase 500). Both r11 heartbeats were regular every 0.5 s with no gaps; the last `R11HB` and `R11HBT` were at
+17.41 s, and the next tick was only due at ~17.91 s, after the persisted log ended. So r11 could not tell whether the
+kernel was still running when logging stopped. r12 makes the heartbeat faster around the freeze:
+
+- `kernel/samsung/universal5433/test-only-r12/0001` (**must be removed before any final release**, together with the
+  other TEST ONLY commits and logpersist), on top of the r11 heartbeat commit `6f3d62980d9`: rewrites
+  `arch/arm/mach-exynos/n910u-r11-heartbeat.c`. Both the unbound-workqueue heartbeat (`R12HB`) and the hrtimer
+  heartbeat (`R12HBT`) print every 500 ms until 15 s uptime, every 50 ms from 15 s to 30 s, then stop. Lines keep
+  `up=`, `cpu=`, `jiffies=` and `seq=`. About 330 heartbeat lines per boot in total. If the 50 ms ticks continue right up
+  to the last userspace lines, the kernel timers/workqueues were still running when logging stopped; if they stop or
+  stretch out earlier, the kernel stalled first. Same limitation as r11: lines are only kept while userspace
+  logd/logpersist is saving kmsg.
+
+No trelte-common change in r12. The r10 idle test stays reverted. Everything else is as in r11: watchdogd 2 10,
+USB gadget-ready delay 5 s, writeback 20/20, logpersist, wifiloader disabled (still no Wi-Fi), Wi-Fi vendor HAL and
+Lineage touch HAL present.
 
 ## r11 (2026-12-16, `-r2` build): diagnostic test build - TEST ONLY
 

@@ -1,0 +1,150 @@
+From 746ccd45bc9136bb113cb6590c3373c13a2c9b4b Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 16 Dec 2026 20:48:24 +0800
+Subject: [PATCH] exynos5433: r12 TEST ONLY - heartbeat every 50 ms from 15 s
+ to 30 s uptime (R12HB/R12HBT)
+
+Diagnostics only, no behaviour change. Both the unbound-workqueue heartbeat (R12HB) and the hrtimer heartbeat (R12HBT) print every 500 ms until 15 s uptime, every 50 ms from 15 s to 30 s, then stop. r11 used 500 ms throughout, so the next tick after the last one (17.41 s) was due only at ~17.91 s, after the persisted log ended at 17.50 s. Remove before release.
+---
+ arch/arm/mach-exynos/n910u-r11-heartbeat.c | 91 +++++++++++++---------
+ 1 file changed, 56 insertions(+), 35 deletions(-)
+
+diff --git a/arch/arm/mach-exynos/n910u-r11-heartbeat.c b/arch/arm/mach-exynos/n910u-r11-heartbeat.c
+index 6099b815ce8..d46a340139b 100644
+--- a/arch/arm/mach-exynos/n910u-r11-heartbeat.c
++++ b/arch/arm/mach-exynos/n910u-r11-heartbeat.c
+@@ -1,13 +1,17 @@
+ /*
+- * N910U r11 TEST BUILD ONLY: kernel heartbeat.
++ * N910U r11/r12 TEST BUILD ONLY: kernel heartbeat.
+  *
+  * The LOS20 boot freeze on SM-N910U happens at a fixed ~18 s (first boot
+  * after flashing ~22 s), whatever userspace has reached, and leaves no
+- * oops. This prints two heartbeats every 0.5 s until 120 s uptime:
+- *   R11HB  - from a delayed_work on system_unbound_wq (workqueue context)
+- *   R11HBT - from an hrtimer (timer/softirq context)
+- * If R11HBT keeps going while R11HB stops, workqueues are stalled; if both
+- * stop, timer interrupts (or the whole kernel) stopped. Remove before release.
++ * oops. This prints two heartbeats:
++ *   R12HB  - from a delayed_work on system_unbound_wq (workqueue context)
++ *   R12HBT - from an hrtimer (timer/softirq context)
++ * r12: every 500 ms until 15 s uptime, every 50 ms from 15 s to 30 s
++ * uptime, then stop. The 50 ms ticks show whether the kernel timers or
++ * workqueues were still running in the last fraction of a second before
++ * the persisted log ends. If R12HBT keeps going while R12HB stops,
++ * workqueues are stalled; if both stop, timer interrupts (or the whole
++ * kernel) stopped. Remove before release.
+  *
+  * Note: printk output also goes to the Samsung sec_log RAM buffer, but S-Boot
+  * overwrites /proc/last_kmsg on the next boot, so the lines are only kept if
+@@ -23,61 +27,78 @@
+ #include <linux/atomic.h>
+ #include <linux/math64.h>
+ 
+-#define R11HB_PERIOD_MS	500
+-#define R11HB_LIMIT_MS	120000
++#define R12HB_SLOW_MS	500
++#define R12HB_FAST_MS	50
++#define R12HB_FAST_START_MS	15000
++#define R12HB_LIMIT_MS	30000
+ 
+-static struct delayed_work r11hb_work;
+-static struct hrtimer r11hb_timer;
+-static atomic_t r11hb_seq = ATOMIC_INIT(0);
+-static atomic_t r11hb_tseq = ATOMIC_INIT(0);
++static struct delayed_work r12hb_work;
++static struct hrtimer r12hb_timer;
++static atomic_t r12hb_seq = ATOMIC_INIT(0);
++static atomic_t r12hb_tseq = ATOMIC_INIT(0);
+ 
+-static u64 r11hb_uptime_ms(void)
++static u64 r12hb_uptime_ms(void)
+ {
+ 	return (u64)ktime_to_ms(ktime_get_boottime());
+ }
+ 
+-static void r11hb_work_fn(struct work_struct *work)
++/* Delay to the next tick; 0 means stop. */
++static unsigned int r12hb_next_ms(u64 ms)
+ {
+-	u64 ms = r11hb_uptime_ms();
++	if (ms >= R12HB_LIMIT_MS)
++		return 0;
++	if (ms < R12HB_FAST_START_MS) {
++		if (ms + R12HB_SLOW_MS > R12HB_FAST_START_MS)
++			return (unsigned int)(R12HB_FAST_START_MS - ms);
++		return R12HB_SLOW_MS;
++	}
++	return R12HB_FAST_MS;
++}
++
++static void r12hb_work_fn(struct work_struct *work)
++{
++	u64 ms = r12hb_uptime_ms();
+ 	u32 rem;
+ 	u64 secs = div_u64_rem(ms, 1000, &rem);
++	unsigned int next = r12hb_next_ms(ms);
+ 
+-	if (ms > R11HB_LIMIT_MS)
++	if (!next)
+ 		return;
+-	pr_info("R11HB up=%llu.%03u cpu=%d jiffies=%lu seq=%d\n",
++	pr_info("R12HB up=%llu.%03u cpu=%d jiffies=%lu seq=%d\n",
+ 		secs, rem, smp_processor_id(),
+-		jiffies, atomic_inc_return(&r11hb_seq));
+-	queue_delayed_work(system_unbound_wq, &r11hb_work,
+-			   msecs_to_jiffies(R11HB_PERIOD_MS));
++		jiffies, atomic_inc_return(&r12hb_seq));
++	queue_delayed_work(system_unbound_wq, &r12hb_work,
++			   msecs_to_jiffies(next));
+ }
+ 
+-static enum hrtimer_restart r11hb_timer_fn(struct hrtimer *t)
++static enum hrtimer_restart r12hb_timer_fn(struct hrtimer *t)
+ {
+-	u64 ms = r11hb_uptime_ms();
++	u64 ms = r12hb_uptime_ms();
+ 	u32 rem;
+ 	u64 secs = div_u64_rem(ms, 1000, &rem);
++	unsigned int next = r12hb_next_ms(ms);
+ 
+-	if (ms > R11HB_LIMIT_MS)
++	if (!next)
+ 		return HRTIMER_NORESTART;
+-	pr_info("R11HBT up=%llu.%03u cpu=%d jiffies=%lu seq=%d\n",
++	pr_info("R12HBT up=%llu.%03u cpu=%d jiffies=%lu seq=%d\n",
+ 		secs, rem, smp_processor_id(),
+-		jiffies, atomic_inc_return(&r11hb_tseq));
+-	hrtimer_forward_now(t, ktime_set(0, R11HB_PERIOD_MS * NSEC_PER_MSEC));
++		jiffies, atomic_inc_return(&r12hb_tseq));
++	hrtimer_forward_now(t, ktime_set(0, next * NSEC_PER_MSEC));
+ 	return HRTIMER_RESTART;
+ }
+ 
+-static int __init r11hb_init(void)
++static int __init r12hb_init(void)
+ {
+-	INIT_DELAYED_WORK(&r11hb_work, r11hb_work_fn);
+-	queue_delayed_work(system_unbound_wq, &r11hb_work, 0);
++	INIT_DELAYED_WORK(&r12hb_work, r12hb_work_fn);
++	queue_delayed_work(system_unbound_wq, &r12hb_work, 0);
+ 
+-	hrtimer_init(&r11hb_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	r11hb_timer.function = r11hb_timer_fn;
+-	hrtimer_start(&r11hb_timer, ktime_set(0, R11HB_PERIOD_MS * NSEC_PER_MSEC),
++	hrtimer_init(&r12hb_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++	r12hb_timer.function = r12hb_timer_fn;
++	hrtimer_start(&r12hb_timer, ktime_set(0, R12HB_SLOW_MS * NSEC_PER_MSEC),
+ 		      HRTIMER_MODE_REL);
+ 
+-	pr_info("R11HB started (unbound workqueue + hrtimer, every %d ms until %d ms uptime)\n",
+-		R11HB_PERIOD_MS, R11HB_LIMIT_MS);
++	pr_info("R12HB started (unbound workqueue + hrtimer, every %d ms, every %d ms from %d to %d ms uptime)\n",
++		R12HB_SLOW_MS, R12HB_FAST_MS, R12HB_FAST_START_MS, R12HB_LIMIT_MS);
+ 	return 0;
+ }
+-late_initcall(r11hb_init);
++late_initcall(r12hb_init);
+-- 
+2.47.3
+
