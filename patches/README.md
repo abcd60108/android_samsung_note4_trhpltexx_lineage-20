@@ -6,7 +6,36 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r10/` subfolders (see below).
+The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r11/` subfolders (see below).
+
+## r11 (2026-12-16, `-r2` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261216-UNOFFICIAL-r2-trhpltexx-enforcing.zip` (kernel `#28`). r10 disabled the Exynos5433 CPU idle states
+(both boots logged `set_enable_mask: val=0, enable_maks=0`, no denial) and still froze before boot completed, at 21.47 s
+on the first boot after flashing and 17.70 s on the next boot, about 0.5-0.75 s earlier than r9, not later. So CPU idle
+is ruled out. The freeze is still at a fixed time (~18 s, first boot ~22 s) whatever boot phase was reached, and no
+kernel event was found that happens at a fixed 17-18 s in every boot. r11 adds a kernel heartbeat to see whether the
+kernel itself is still alive when userspace logging stops:
+
+- `device/samsung/trelte-common/test-only-r11/0025`: reverts the r10 TEST ONLY idle patch (0024, `c197d4c`), so the
+  early-init `enable_mask 0` write is gone and CPU idle works as before.
+- `kernel/samsung/universal5433/test-only-r11/0001` (**must be removed before any final release**, together with the
+  other TEST ONLY commits and logpersist): new file `arch/arm/mach-exynos/n910u-r11-heartbeat.c`, built in through
+  `arch/arm/mach-exynos/Makefile` (`CONFIG_SOC_EXYNOS5433`). From `late_initcall` it prints every 0.5 s until 120 s uptime:
+  `R11HB up=<s>.<ms> cpu=<n> jiffies=<j> seq=<n>` from a delayed_work on `system_unbound_wq`, and
+  `R11HBT up=<s>.<ms> cpu=<n> jiffies=<j> seq=<n>` from an hrtimer (timer context). If `R11HBT` continues after `R11HB`
+  stops, workqueues stalled; if both stop together, timer interrupts or the whole kernel stopped. Diagnostics only, no
+  other behaviour change.
+
+Limitation: both heartbeats are plain `printk`. They are copied into the Samsung `sec_log` RAM buffer, but S-Boot
+overwrites `/proc/last_kmsg` on the next boot (a pulled last_kmsg ends with S-Boot messages), and `ramoops` does not
+probe (`The memory size and the record/console size must be non-zero`, `CONFIG_PSTORE_CONSOLE` is off). So heartbeat
+lines are only kept while userspace logd/logpersist is still reading and writing kmsg. If the heartbeat stops at the
+same moment as the last userspace line, that does not prove the kernel stopped; if heartbeat lines continue past the
+last other line, the kernel timers were still running and logd was still saving.
+
+Everything else is as in r10: watchdogd 2 10, USB gadget-ready delay 5 s, writeback 20/20, logpersist, wifiloader
+disabled (still no Wi-Fi), Wi-Fi vendor HAL and Lineage touch HAL present.
 
 ## r10 (2026-12-16): diagnostic test build - TEST ONLY
 

@@ -1,0 +1,117 @@
+From 6f3d62980d955b4c4db1a5ef03d5b9d0bf9eec2f Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 16 Dec 2026 17:12:59 +0800
+Subject: [PATCH] exynos5433: r11 TEST ONLY - kernel heartbeat (R11HB workqueue
+ + R11HBT hrtimer) every 0.5 s until 120 s
+
+Diagnostics only, no behaviour change. Prints R11HB from a delayed_work on system_unbound_wq and R11HBT from an hrtimer every 0.5 s, started at late_initcall, until 120 s uptime, to tell whether the kernel (timers / workqueues) is still alive when the boot freeze happens at ~18 s / ~22 s. Remove before release.
+---
+ arch/arm/mach-exynos/Makefile              |  1 +
+ arch/arm/mach-exynos/n910u-r11-heartbeat.c | 83 ++++++++++++++++++++++
+ 2 files changed, 84 insertions(+)
+ create mode 100644 arch/arm/mach-exynos/n910u-r11-heartbeat.c
+
+diff --git a/arch/arm/mach-exynos/Makefile b/arch/arm/mach-exynos/Makefile
+index 4e381a3d4e8..b36c1cdf5e0 100644
+--- a/arch/arm/mach-exynos/Makefile
++++ b/arch/arm/mach-exynos/Makefile
+@@ -15,6 +15,7 @@ obj-				:=
+ obj-$(CONFIG_ARCH_EXYNOS)	+= common.o
+ obj-$(CONFIG_SOC_EXYNOS5430)	+= asv-exynos.o asv-exynos5430.o pm_domains-exynos5430.o
+ obj-$(CONFIG_SOC_EXYNOS5433)	+= asv-exynos.o asv-exynos5433.o pm_domains-exynos5433.o asv-exynos5433_cal.o otp.o
++obj-$(CONFIG_SOC_EXYNOS5433)	+= n910u-r11-heartbeat.o
+ obj-$(CONFIG_SOC_EXYNOS5422)	+= asv-exynos.o asv-exynos5422.o pm_domains-exynos5422.o
+ 
+ obj-$(CONFIG_EXYNOS5430_BTS)	+= bts-exynos5430.o
+diff --git a/arch/arm/mach-exynos/n910u-r11-heartbeat.c b/arch/arm/mach-exynos/n910u-r11-heartbeat.c
+new file mode 100644
+index 00000000000..6099b815ce8
+--- /dev/null
++++ b/arch/arm/mach-exynos/n910u-r11-heartbeat.c
+@@ -0,0 +1,83 @@
++/*
++ * N910U r11 TEST BUILD ONLY: kernel heartbeat.
++ *
++ * The LOS20 boot freeze on SM-N910U happens at a fixed ~18 s (first boot
++ * after flashing ~22 s), whatever userspace has reached, and leaves no
++ * oops. This prints two heartbeats every 0.5 s until 120 s uptime:
++ *   R11HB  - from a delayed_work on system_unbound_wq (workqueue context)
++ *   R11HBT - from an hrtimer (timer/softirq context)
++ * If R11HBT keeps going while R11HB stops, workqueues are stalled; if both
++ * stop, timer interrupts (or the whole kernel) stopped. Remove before release.
++ *
++ * Note: printk output also goes to the Samsung sec_log RAM buffer, but S-Boot
++ * overwrites /proc/last_kmsg on the next boot, so the lines are only kept if
++ * userspace logd/logcatd is still reading and persisting kmsg.
++ */
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/workqueue.h>
++#include <linux/hrtimer.h>
++#include <linux/ktime.h>
++#include <linux/jiffies.h>
++#include <linux/smp.h>
++#include <linux/atomic.h>
++#include <linux/math64.h>
++
++#define R11HB_PERIOD_MS	500
++#define R11HB_LIMIT_MS	120000
++
++static struct delayed_work r11hb_work;
++static struct hrtimer r11hb_timer;
++static atomic_t r11hb_seq = ATOMIC_INIT(0);
++static atomic_t r11hb_tseq = ATOMIC_INIT(0);
++
++static u64 r11hb_uptime_ms(void)
++{
++	return (u64)ktime_to_ms(ktime_get_boottime());
++}
++
++static void r11hb_work_fn(struct work_struct *work)
++{
++	u64 ms = r11hb_uptime_ms();
++	u32 rem;
++	u64 secs = div_u64_rem(ms, 1000, &rem);
++
++	if (ms > R11HB_LIMIT_MS)
++		return;
++	pr_info("R11HB up=%llu.%03u cpu=%d jiffies=%lu seq=%d\n",
++		secs, rem, smp_processor_id(),
++		jiffies, atomic_inc_return(&r11hb_seq));
++	queue_delayed_work(system_unbound_wq, &r11hb_work,
++			   msecs_to_jiffies(R11HB_PERIOD_MS));
++}
++
++static enum hrtimer_restart r11hb_timer_fn(struct hrtimer *t)
++{
++	u64 ms = r11hb_uptime_ms();
++	u32 rem;
++	u64 secs = div_u64_rem(ms, 1000, &rem);
++
++	if (ms > R11HB_LIMIT_MS)
++		return HRTIMER_NORESTART;
++	pr_info("R11HBT up=%llu.%03u cpu=%d jiffies=%lu seq=%d\n",
++		secs, rem, smp_processor_id(),
++		jiffies, atomic_inc_return(&r11hb_tseq));
++	hrtimer_forward_now(t, ktime_set(0, R11HB_PERIOD_MS * NSEC_PER_MSEC));
++	return HRTIMER_RESTART;
++}
++
++static int __init r11hb_init(void)
++{
++	INIT_DELAYED_WORK(&r11hb_work, r11hb_work_fn);
++	queue_delayed_work(system_unbound_wq, &r11hb_work, 0);
++
++	hrtimer_init(&r11hb_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++	r11hb_timer.function = r11hb_timer_fn;
++	hrtimer_start(&r11hb_timer, ktime_set(0, R11HB_PERIOD_MS * NSEC_PER_MSEC),
++		      HRTIMER_MODE_REL);
++
++	pr_info("R11HB started (unbound workqueue + hrtimer, every %d ms until %d ms uptime)\n",
++		R11HB_PERIOD_MS, R11HB_LIMIT_MS);
++	return 0;
++}
++late_initcall(r11hb_init);
+-- 
+2.47.3
+
