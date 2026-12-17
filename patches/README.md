@@ -6,7 +6,39 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r15/` subfolders (see below).
+The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r16/` subfolders (see below).
+
+## r16 (2026-12-17, `-r3` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261217-UNOFFICIAL-r3-trhpltexx-enforcing.zip` (kernel `#33`). r15 held the EHCI USB host off until
+120 s, and the logs showed the hold working: boots A and B froze in phase 500 before any EHCI resume was tried, and in
+boot C the one resume attempt (`UsbService host`, 17.449 s) was blocked, yet it still froze at 17.460 s. All three r15
+boots froze at 16.800 / 17.057 / 17.460 s, so the EHCI host is ruled out. r16 puts the USB host back to stock and
+switches off the capacitive touchkeys (back/recent) and their backlight LED instead:
+
+- `kernel/samsung/universal5433/test-only-r16/0001`: `git revert` of the r15 commit `ce23949bac6` (EHCI hold
+  removed, `drivers/usb/host/ehci-s5p.c` back to the r13/r14 state), commit `6a5169708f7`.
+- `kernel/samsung/universal5433/test-only-r16/0002` (**must be removed before any final release**, together with the
+  other TEST ONLY commits and logpersist), commit `405f2899333`:
+  `drivers/input/keyboard/cypress_20075/cypress-touchkey.c` (the driver built for trhpltexx:
+  `CONFIG_KEYBOARD_CYPRESS_TOUCH_MBR31X5=y`, DT node `cypress,cypress_touchkey` at 7-0020, `sec_touchkey_driver`).
+  `i2c_touchkey_probe()` logs and returns `-ENODEV` as its first statement, before it allocates anything, powers
+  anything, requests the IRQ, or registers the input device or the `/sys/class/sec/sec_touchkey` nodes:
+  `R16TK touchkey+LED disabled (test only): 7-0020 probe skipped, driver not loaded`.
+  - Touchkey IC power is `vtouch_1.8v` (PMIC LDO32); touchkey LED power is `vtouch_3.3v` (LDO33). Both are
+    `regulator-boot-on` in the trlte DTS and have no other consumer in this kernel. In stock boots the driver turns
+    both on at ~1.3 s, off at ~4 s, and on again at ~15.6 s when the screen comes on.
+  - With no driver holding them, the regulator core's `regulator_init_complete()` (late_initcall, ~2.4 s) disables
+    unused regulators. The log should then show `vtouch_1.8v: disabling` and `vtouch_3.3v: disabling`. Between
+    regulator registration (~0.2 s) and that point, the boot-on LDOs are on, as in stock.
+  - Userspace is unchanged. The power HAL (`/sys/class/input/inputN/enabled`) and LineageOS KeyDisabler
+    (`/sys/class/sec/sec_touchkey/input/enabled`) only write nodes that the driver creates, so they find nothing.
+    The init.rc chown lines on missing nodes are harmless.
+  If the boot now gets past ~18-22 s, the touchkeys or their LED power are involved; if it still freezes at the same
+  point, they are not the cause. Side effect for this test: the back/recent keys and their backlight do not work.
+
+No trelte-common change in r16. Kept: the r12 50 ms heartbeat (`R12HB`/`R12HBT`) and r13
+`debug.sf.nobootanimation=1`. The r14 bus pin stays reverted. Everything else is as in r13.
 
 ## r15 (2026-12-17, `-r2` build): diagnostic test build - TEST ONLY
 
