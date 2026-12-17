@@ -1,0 +1,40 @@
+From c02686fdd01be8a9a7da1ded3b35c8a68cccc43b Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 17 Dec 2026 22:11:53 +0800
+Subject: [PATCH] trelte-common: libshim_gpsd: export the old createEventQueue
+ symbol without extern "C" (candidate-r18 fix)
+
+The first r18 build failed:
+  gpsd.cpp:47: error: ... has C-linkage specified, but returns incomplete type
+  android::sp<android::SensorEventQueue> [-Werror,-Wreturn-type-c-linkage]
+Define the shim with C++ linkage and give it the old symbol name with an
+asm .globl/.set alias. Compile-checked with the exact Soong command line.
+---
+ shims/gpsd/gpsd.cpp | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/shims/gpsd/gpsd.cpp b/shims/gpsd/gpsd.cpp
+index e80ac06..cbf207c 100644
+--- a/shims/gpsd/gpsd.cpp
++++ b/shims/gpsd/gpsd.cpp
+@@ -43,9 +43,15 @@ extern "C" int _ZN7android13SensorManagerC1Ev() {
+  * Same C++ ABI as the member function: hidden sp<> return slot, this,
+  * String8 passed by invisible reference, int.
+  */
+-extern "C" android::sp<android::SensorEventQueue>
+-_ZN7android13SensorManager16createEventQueueENS_7String8Ei(android::SensorManager* thiz,
++// Not extern "C": the Soong build rejects returning sp<> from a C-linkage
++// function (-Wreturn-type-c-linkage is an error there). An asm label gives
++// the same exported symbol name.
++__attribute__((visibility("default")))
++android::sp<android::SensorEventQueue>
++r18_shim_createEventQueue(android::SensorManager* thiz,
+                                                            android::String8 packageName,
+                                                            int mode) {
+     return thiz->createEventQueue(packageName, mode, android::String16(""));
+ }
++__asm__(".globl _ZN7android13SensorManager16createEventQueueENS_7String8Ei\n"
++        ".set _ZN7android13SensorManager16createEventQueueENS_7String8Ei, _Z25r18_shim_createEventQueuePN7android13SensorManagerENS_7String8Ei\n");
+-- 
+2.47.3
+

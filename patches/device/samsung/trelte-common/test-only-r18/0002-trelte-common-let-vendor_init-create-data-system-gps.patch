@@ -1,0 +1,57 @@
+From 631a1791e222b927399ded5680f4f01e99cd40d6 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 17 Dec 2026 22:01:43 +0800
+Subject: [PATCH] trelte-common: let vendor_init create /data/system/gps for
+ gpsd/lhd (candidate-r18)
+
+r17 logs (both boots, from 5.8 s):
+  init: Command 'mkdir /data/system/gps 0771 system system' ... failed: Permission denied
+  avc: denied { write } name="system" scontext=u:r:vendor_init:s0 tcontext=u:object_r:system_data_file:s0 tclass=dir
+  lhd: GpsHalOneInstance: open("/data/system/gps/.lhd.lock", ...) returned -1, errno=2
+  lhd: LHD Daemon Process is already running, the second instance will not be started!
+  init: Service 'lhd' exited with status 255   (every 5 s)
+
+The blobs hard-code /data/system/gps (gps.xml NvStorageDir/LtoDir, lhd.conf).
+Drop the mkdir/chown of /data/system itself (platform init.rc owns it,
+0775) and allow vendor_init to create the gps dir and its symlinks.
+Userdebug-only rule (SELINUX_IGNORE_NEVERALLOWS).
+---
+ rootdir/etc/init.universal5433.rc    | 4 ++--
+ sepolicy-los20/vendor/vendor_init.te | 9 +++++++++
+ 2 files changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/rootdir/etc/init.universal5433.rc b/rootdir/etc/init.universal5433.rc
+index 5bee82d..d643811 100644
+--- a/rootdir/etc/init.universal5433.rc
++++ b/rootdir/etc/init.universal5433.rc
+@@ -531,8 +531,8 @@ on late-fs
+ # GPS
+     chown root system /sys/class/sec/gps/GPS_PWR_EN/value
+     chmod 0664 /sys/class/sec/gps/GPS_PWR_EN/value
+-    mkdir /data/system 0771 system system
+-    chown system system /data/system
++    # LOS20 n910u: /data/system itself is created by the platform init.rc
++    # (0775 system system); vendor_init may not chmod/chown it.
+     mkdir /data/system/gps 0771 system system
+     chown system system /data/system/gps
+     rm /data/system/gps/gps_started
+diff --git a/sepolicy-los20/vendor/vendor_init.te b/sepolicy-los20/vendor/vendor_init.te
+index 3b245f4..aecb792 100644
+--- a/sepolicy-los20/vendor/vendor_init.te
++++ b/sepolicy-los20/vendor/vendor_init.te
+@@ -1,3 +1,12 @@
+ # N910U r6 TEST BUILD ONLY: let vendor_init write the hang-panic and
+ # writeback sysctls from init.universal5433.rc. Remove for release.
+ allow vendor_init { proc_hung_task proc_panic proc_dirty }:file w_file_perms;
++
++# LOS20 n910u (candidate-r18): GPS NV storage for the 18.1-era gpsd/lhd
++# blobs, which hard-code /data/system/gps (+ /data/gps symlink).
++# Without this, vendor_init's mkdir is denied, lhd exits 255 ("LHD Daemon
++# Process is already running": open /data/system/gps/.lhd.lock ENOENT).
++# Userdebug only (SELINUX_IGNORE_NEVERALLOWS): crosses the Treble
++# vendor/system data boundary.
++allow vendor_init system_data_file:dir { search write add_name create setattr };
++allow vendor_init system_data_file:lnk_file { create getattr };
+-- 
+2.47.3
+

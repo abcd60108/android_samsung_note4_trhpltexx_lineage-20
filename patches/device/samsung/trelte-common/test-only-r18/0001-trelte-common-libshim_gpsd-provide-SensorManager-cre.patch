@@ -1,0 +1,83 @@
+From 9de0939c621b3b3c2b27749c8a71098715ed938f Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 17 Dec 2026 22:01:08 +0800
+Subject: [PATCH] trelte-common: libshim_gpsd: provide
+ SensorManager::createEventQueue(String8, int) (candidate-r18)
+
+The 18.1-era /vendor/bin/gpsd blob fails to link on LOS20:
+  CANNOT LINK EXECUTABLE "/vendor/bin/gpsd": cannot locate symbol
+  "_ZN7android13SensorManager16createEventQueueENS_7String8Ei"
+because Android 13 libsensor added a String16 attributionTag argument.
+init restarts gpsd (and lhd) every 5 s for the whole boot.
+
+Add the old symbol to the existing TARGET_LD_SHIM_LIBS shim and forward
+to the new overload with an empty tag. Compile-checked for arm (correct
+symbol exported, sret/this/String8*/int register order).
+---
+ shims/gpsd/Android.bp | 10 +++++++---
+ shims/gpsd/gpsd.cpp   | 21 +++++++++++++++++++++
+ 2 files changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/shims/gpsd/Android.bp b/shims/gpsd/Android.bp
+index 7fb3149..8f8f2c0 100644
+--- a/shims/gpsd/Android.bp
++++ b/shims/gpsd/Android.bp
+@@ -1,12 +1,16 @@
+ cc_library_shared {
+     name: "libshim_gpsd",
+-	
++
+     srcs: [
+-		"gpsd.cpp",
++        "gpsd.cpp",
+     ],
+ 
+     shared_libs: [
+         "libsensor",
++        "libutils",
++    ],
++
++    cflags: [
++        "-Wno-return-type-c-linkage",
+     ],
+ }
+-	
+diff --git a/shims/gpsd/gpsd.cpp b/shims/gpsd/gpsd.cpp
+index 76cee82..e80ac06 100644
+--- a/shims/gpsd/gpsd.cpp
++++ b/shims/gpsd/gpsd.cpp
+@@ -16,6 +16,10 @@
+ 
+ #include <sys/types.h>
+ 
++#include <sensor/SensorManager.h>
++#include <utils/String16.h>
++#include <utils/String8.h>
++
+ extern "C" {
+   ssize_t _ZN7android13SensorManager13getSensorListEPPKPKNS_6SensorE(void* thiz, void* list);
+ 
+@@ -28,3 +32,20 @@ extern "C" int _ZN7android13SensorManagerD1Ev();
+ extern "C" int _ZN7android13SensorManagerC1Ev() {
+     return _ZN7android13SensorManagerD1Ev();
+ }
++
++/*
++ * LOS20 (Android 13): SensorManager::createEventQueue() gained a third
++ * argument (String16 attributionTag). The 18.1-era gpsd blob still imports
++ *   android::SensorManager::createEventQueue(android::String8, int)
++ * and fails to link ("cannot locate symbol ..._ZN7android13SensorManager16
++ * createEventQueueENS_7String8Ei"), so init restarts it every 5 s.
++ * Provide the old symbol and forward to the new one with an empty tag.
++ * Same C++ ABI as the member function: hidden sp<> return slot, this,
++ * String8 passed by invisible reference, int.
++ */
++extern "C" android::sp<android::SensorEventQueue>
++_ZN7android13SensorManager16createEventQueueENS_7String8Ei(android::SensorManager* thiz,
++                                                           android::String8 packageName,
++                                                           int mode) {
++    return thiz->createEventQueue(packageName, mode, android::String16(""));
++}
+-- 
+2.47.3
+

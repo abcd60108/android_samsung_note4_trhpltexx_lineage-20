@@ -504,6 +504,26 @@ All on-screen guard messages are ASCII English only. Patch `0007` makes sure eve
 
 ---
 
+## test-only-r18 (2026-12-17): diagnostic test build - TEST ONLY
+
+Separate single-purpose commits on top of the r17 trees. Each can be applied alone.
+
+| Patch | Tree / local commit | What | Why (r17 log evidence) | Risk |
+|---|---|---|---|---|
+| `kernel/samsung/universal5433/test-only-r18/0001-Revert-cypress-touchkey-r16-TEST-ONLY-disable-capaci.patch` | kernel `d75df6c202d` | Revert R16TK (`405f2899333`): touchkeys (back/recent) and their LED on again | User request "返回鍵和燈開啟"; r16+r17 showed R16TK does not stop the freeze (3 of 5 boots froze with it) | Low: returns to the r15 state. R17KD touch HAL stays (no change when the node exists) |
+| `device/samsung/trelte-common/test-only-r18/0001-trelte-common-libshim_gpsd-provide-SensorManager-cre.patch` | trelte-common `9de0939` | libshim_gpsd exports the old `SensorManager::createEventQueue(String8,int)` and forwards to the A13 3-argument version | `CANNOT LINK EXECUTABLE "/vendor/bin/gpsd": cannot locate symbol "_ZN7android13SensorManager16createEventQueueENS_7String8Ei"`, gpsd restarted every 5 s | Low/medium: gpsd will actually run (GPS chip power, /dev/bbd_*) |
+| `device/samsung/trelte-common/test-only-r18/0002-trelte-common-let-vendor_init-create-data-system-gps.patch` | trelte-common `631a179` | vendor_init may create /data/system/gps (+ symlinks); stop chmod/chown of /data/system | `mkdir /data/system/gps ... failed: Permission denied`; `lhd: LHD Daemon Process is already running` (lock file ENOENT), lhd exit 255 every 5 s | Medium: lhd will really start (BCM477x hub patch download via /dev/bbd_patch). Userdebug only rule |
+
+GPS needs both trelte-common patches. Kept the test bits: heartbeat (R11HB/R12HB), R17KD, boot animation on.
+
+r18 content, chosen by the user ("r18 恢復返回鍵和燈，加上 GPS 修正"): the three patches above together.
+Kernel = r17 kernel + touchkey revert. Device tree = r17 tree (boot animation on) + both GPS fixes.
+Kept: R17KD touch HAL (hardware/samsung f48e814), heartbeat R11HB/R12HB/R12HBT, boot animation on.
+
+| `device/samsung/trelte-common/test-only-r18/0003-trelte-common-libshim_gpsd-export-the-old-createEven.patch` | trelte-common `c02686f` | Build fix for 0001: the first r18 build failed with `-Werror,-Wreturn-type-c-linkage` (extern "C" function returning `sp<>`). The shim now has C++ linkage and gets the old symbol name through an asm `.globl`/`.set` alias | build failure | none |
+
+Built as `lineage-20.0-20261217-UNOFFICIAL-r6-trhpltexx-enforcing.zip` (kernel #37). Not uploaded.
+
 ## Previous version of this README (repo commit b61d85f, kept for reference)
 
 

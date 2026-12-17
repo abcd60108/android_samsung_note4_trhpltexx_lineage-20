@@ -1,0 +1,41 @@
+From d75df6c202dc4558cf59a959877c3b40c11705dc Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 17 Dec 2026 21:56:22 +0800
+Subject: [PATCH] Revert "cypress touchkey: r16 TEST ONLY - disable capacitive
+ touchkeys and touchkey LED (R16TK)"
+
+candidate-r18: user asked to turn the touchkeys (back/recent) and their LED back on.
+This reverts commit 405f2899333822762a6958e9e3259aa920ddb3fa.
+---
+ .../keyboard/cypress_20075/cypress-touchkey.c     | 15 ---------------
+ 1 file changed, 15 deletions(-)
+
+diff --git a/drivers/input/keyboard/cypress_20075/cypress-touchkey.c b/drivers/input/keyboard/cypress_20075/cypress-touchkey.c
+index a4f730a4ce1..29da96f24e4 100644
+--- a/drivers/input/keyboard/cypress_20075/cypress-touchkey.c
++++ b/drivers/input/keyboard/cypress_20075/cypress-touchkey.c
+@@ -2387,21 +2387,6 @@ static int i2c_touchkey_probe(struct i2c_client *client,
+ 	int i;
+ 	int ret = 0;
+ 
+-	/*
+-	 * N910U r16 TEST BUILD ONLY: disable the capacitive touchkeys (back /
+-	 * recent) and their backlight LED. Return before anything is allocated,
+-	 * powered or registered, so the driver never turns on vtouch_1.8v (IC)
+-	 * or vtouch_3.3v (LED), never requests the IRQ and creates no input
+-	 * device or sysfs nodes. The LDOs are regulator-boot-on in the DTS and
+-	 * have no other consumer; with no driver holding them, the regulator
+-	 * core disables unused regulators at late_initcall
+-	 * (regulator_init_complete), which logs "vtouch_1.8v: disabling" and
+-	 * "vtouch_3.3v: disabling".
+-	 */
+-	pr_info("R16TK touchkey+LED disabled (test only): %s probe skipped, driver not loaded\n",
+-		dev_name(&client->dev));
+-	return -ENODEV;
+-
+ 	if (lpcharge == 1) {
+ 		tk_debug_err(true, &client->dev, "%s : Do not load driver due to : lpm %d\n",
+ 			 __func__, lpcharge);
+-- 
+2.47.3
+
