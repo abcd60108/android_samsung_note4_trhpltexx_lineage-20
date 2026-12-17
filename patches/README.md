@@ -6,7 +6,36 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r14/` subfolders (see below).
+The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r15/` subfolders (see below).
+
+## r15 (2026-12-17, `-r2` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261217-UNOFFICIAL-r2-trhpltexx-enforcing.zip` (kernel `#32`). r14 froze twice (17.579 s in
+phase 500, 18.014 s in phase 550). MIF really ran at 543 MHz and the freeze did not move (the r14 INT pin did not take
+effect). The 50 ms heartbeat again ran up to 0.009-0.026 s before the log ended. The second r14 boot ended right
+after UsbPortManager `ClientCallback V1_0: otg_default`: kernel `s5p_ehci_runtime_resume`, usb2phy init after LPA,
+`usb usb1: root hub lost power or was reset`, `reset command ... Reset HALT`, then an empty line. r15 drops the bus
+pin and keeps the EHCI USB host from waking up during boot instead:
+
+- `kernel/samsung/universal5433/test-only-r15/0001`: `git revert` of the r14 commit `432cb43e71b` (MIF/INT pin
+  removed, devfreq back to the r13 state), commit `7e96cb836b7`.
+- `kernel/samsung/universal5433/test-only-r15/0002` (**must be removed before any final release**, together with the
+  other TEST ONLY commits and logpersist), commit `ce23949bac6`: `drivers/usb/host/ehci-s5p.c` (EHCI host
+  `15510000.usb`, HSIC/USB2 host). EHCI probe at ~1.3 s and its first runtime suspend stay stock. From probe until
+  120 s uptime:
+  - `s5p_ehci_runtime_resume()` returns `-EBUSY` before touching the PHY or EHCI registers, so the host stays
+    runtime-suspended with its PHY off. Logged as `R15USB blocked EHCI runtime resume #N at ... ms (comm=... pid=...
+    post_lpa=...)`; the first block also dumps the kernel stack, so the log shows who asked for the resume.
+  - Writes of `ehci_power=1` and `port_power` on are logged (`R15USB deferred ...`) and not applied.
+  - `R15USB hold armed at ... ms` at probe; at 120 s `R15USB hold ended at ... ms uptime: blocked N EHCI runtime
+    resume(s), M power-on request(s)`. Then the runtime PM error state is cleared and EHCI works as stock again.
+  - Not touched: the dwc3 OTG/gadget path (adb/MTP), the USB HAL and UsbPortManager. There is no OHCI in this config
+    (`CONFIG_USB_OHCI_EXYNOS` not set).
+  If the boot now gets past ~18-22 s, the EHCI resume is involved; if it freezes at the same point (and the log shows
+  no or only blocked EHCI resumes), the USB host is not the cause.
+
+No trelte-common change in r15. Kept: the r12 50 ms heartbeat (`R12HB`/`R12HBT`) and r13
+`debug.sf.nobootanimation=1`. Everything else is as in r13.
 
 ## r14 (2026-12-17, first build of the day): diagnostic test build - TEST ONLY
 
