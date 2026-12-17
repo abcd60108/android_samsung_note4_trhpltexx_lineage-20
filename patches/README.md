@@ -33,7 +33,10 @@ Kernel unchanged from r16 (`405f2899333`): the r12 50 ms heartbeat (`R12HB`/`R12
 
 Build history: the first r17 build (`lineage-20.0-20261217-UNOFFICIAL-r4-trhpltexx-enforcing.zip`, kernel `#34`,
 sha256 `ca076b6dd33267efddb75e9b07fc227682ba7962dcdf93b1557e5c28e6aa5240`) had only the animation revert, not the
-IKeyDisabler fix, and was never uploaded. The r17 rebuild with the fix is pending: `/` has less than 10 GB free.
+IKeyDisabler fix, and was never uploaded. After the user approved deleting the 1.9 GB verify folder, r17 was rebuilt with the fix as
+`lineage-20.0-20261217-UNOFFICIAL-r5-trhpltexx-enforcing.zip` (kernel `#35`,
+sha256 `7e5bd53c2f34b58e60eb3f8d067a1cd110f2bd463c6c1dd0913f7e5ec8ad32c2`, boot.img sha256
+`58b7167a727f3f998b91d682b6574d14b612f080609ae3a0278686049e755c47`). Not uploaded.
 ## r16 (2026-12-17, `-r3` build): diagnostic test build - TEST ONLY
 
 `lineage-20.0-20261217-UNOFFICIAL-r3-trhpltexx-enforcing.zip` (kernel `#33`). r15 held the EHCI USB host off until
