@@ -1,0 +1,29 @@
+From 5455e81aa234003431d67d43791e267eb3b013b3 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Thu, 17 Dec 2026 20:34:48 +0800
+Subject: [PATCH] Revert "trelte-common: r13 TEST ONLY - do not play the boot
+ animation (debug.sf.nobootanimation=1)"
+
+This reverts commit b3ef0d2852f6733fb770c6472fabab07c2a93361.
+---
+ system.prop | 7 -------
+ 1 file changed, 7 deletions(-)
+
+diff --git a/system.prop b/system.prop
+index 16584d0..b4d7fe8 100755
+--- a/system.prop
++++ b/system.prop
+@@ -76,10 +76,3 @@ log.tag.Sensors=F
+ # N910U r4 TEST BUILD ONLY: adb on by default (remove for final release,
+ # together with logpersist above and WITH_ADB_INSECURE in lineage_trhpltexx.mk)
+ persist.sys.usb.config=mtp,adb
+-
+-# N910U r13 TEST BUILD ONLY: do not play the boot animation. The bootanimation
+-# process reads debug.sf.nobootanimation at start and exits without drawing.
+-# The r12 heartbeat showed kernel timers/workqueues still running when the
+-# persisted log ends at ~18 s, so r13 checks whether continuous boot-animation
+-# composition is involved. Remove for release.
+-debug.sf.nobootanimation=1
+-- 
+2.47.3
+

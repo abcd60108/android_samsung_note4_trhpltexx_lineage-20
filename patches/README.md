@@ -6,7 +6,25 @@ Apply inside the matching source tree with `git am`.
 
 Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
-The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r16/` subfolders (see below).
+The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
+
+## r17 (2026-12-17, `-r4` build): diagnostic test build - TEST ONLY
+
+`lineage-20.0-20261217-UNOFFICIAL-r4-trhpltexx-enforcing.zip` (kernel `#34`). r16 disabled the capacitive touchkeys and
+their LED. The logs show the disable worked (`R16TK ... probe skipped`, then `vtouch_3.3v: disabling` /
+`vtouch_1.8v: disabling` at ~2.5 s). Two of three r16 boots (A, C) got past the old ~17 s freeze and kept logging for
+248.6 s and 152.3 s, but system_server hung: its main thread blocked in `IKeyDisabler.getService` inside
+`PhoneWindowManager.systemReady`, because the touch HAL registers IKeyDisabler only when
+`/sys/class/sec/sec_touchkey/input/enabled` exists. The framework watchdog killed system_server at 117.7 s (A and C)
+and again at 229.8 s (A). Boot B froze the old way at 16.617 s (phase 500). No boot reached boot_completed.
+r17 is the r16 state with the boot animation turned back on, as the user asked:
+
+- `device/samsung/trelte-common/test-only-r17/0001`: `git revert` of the r13 commit `b3ef0d2`, commit `5455e81`.
+  It removes `debug.sf.nobootanimation=1` (and its comment) from `system.prop`, so bootanimation plays again.
+
+Kernel unchanged from r16 (`405f2899333`): the r12 50 ms heartbeat (`R12HB`/`R12HBT`) and the r16 touchkey disable
+(`R16TK`) stay. The r14 bus pin and the r15 EHCI hold stay reverted. Because the touchkeys are still disabled, the
+IKeyDisabler hang seen in r16 is expected again in r17.
 
 ## r16 (2026-12-17, `-r3` build): diagnostic test build - TEST ONLY
 
