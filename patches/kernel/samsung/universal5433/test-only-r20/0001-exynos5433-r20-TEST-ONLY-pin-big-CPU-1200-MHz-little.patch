@@ -1,0 +1,213 @@
+From d3abe6eb096d07d7683e52280a1d77aa720a8acc Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Mon, 21 Dec 2026 22:58:47 +0800
+Subject: [PATCH] exynos5433: r20 TEST ONLY - pin big CPU 1200 MHz / little CPU
+ 800 MHz until 120 s (R20CPU)
+
+Hold the big cluster (CA15/A57) at 1200 MHz and the little cluster (CA7/A53) at
+800 MHz from cpufreq init (about 1.5 s) until 120 s after kernel start. Both are
+middle levels of the ranges this phone allows (big 700-1900 MHz, little
+400-1300 MHz), with the normal ASV voltage.
+
+In exynos_target() the pin replaces the requested frequency after the PM QoS
+min/max, the IPA clamp and the blocked/SMPL/PLL-bypass checks, and before the
+frequency table lookup and exynos_cpufreq_scale(), so the governor, boot QoS,
+thermal and sysfs cannot overwrite it. Because the cpufreq core drops a request
+equal to policy->cur, a check every 250 ms reads the real PLL rate and re-applies
+the pin directly through exynos_target() when a running cluster is not at its
+pin. While cpufreq is blocked (CPU hotplug transition, suspend, reboot) nothing
+is changed, so those paths stay stock.
+
+R20CPU logs: the pin and both frequencies at start, each cluster's frequency
+before/after the forced apply, every request that was overridden, every
+frequency change actually made, any read-back that differs from the pin, and the
+release at 120 s.
+
+Keeps the r19 INT/MIF pin (081eb3eabf1). TEST BUILD ONLY. Remove for release.
+---
+ drivers/cpufreq/exynos-mp-cpufreq.c | 148 ++++++++++++++++++++++++++++
+ 1 file changed, 148 insertions(+)
+
+diff --git a/drivers/cpufreq/exynos-mp-cpufreq.c b/drivers/cpufreq/exynos-mp-cpufreq.c
+index 9f80a3ccea4..70fd9c10897 100644
+--- a/drivers/cpufreq/exynos-mp-cpufreq.c
++++ b/drivers/cpufreq/exynos-mp-cpufreq.c
+@@ -719,6 +719,124 @@ unsigned int g_cpufreq;
+ unsigned int g_kfcfreq;
+ unsigned int g_clamp_cpufreqs[CA_END];
+ 
++/*
++ * N910U r20 TEST BUILD ONLY: hold the big cluster (CA15/A57) at 1200 MHz and the
++ * little cluster (CA7/A53) at 800 MHz from cpufreq init until 120 s after boot.
++ * Both are middle levels of the ranges this device allows (big 700-1900 MHz,
++ * little 400-1300 MHz, from the r19 boot log), with the normal ASV voltage.
++ *
++ * Every request that reaches exynos_target() (governor, PM QoS boot floor and
++ * ceiling, thermal/IPA clamp, sysfs) is replaced by the pin value after all of
++ * those limits and before the frequency table lookup, so nothing can overwrite
++ * it. cpufreq core skips a request equal to policy->cur, so a periodic check
++ * reads the real PLL rate and re-applies the pin through exynos_target()
++ * directly if a cluster is not at its pin (for example after hotplug or resume).
++ * While cpufreq is blocked (CPU hotplug transition, suspend, reboot) nothing is
++ * changed, so those paths run as stock; the check puts the pin back afterwards.
++ * Logs use the marker R20CPU. Remove for release.
++ */
++#include <linux/workqueue.h>
++#define R20CPU_BIG_FREQ		1200000
++#define R20CPU_LITTLE_FREQ	800000
++#define R20CPU_HOLD_MS		120000
++#define R20CPU_CHECK_MS		250
++static bool r20cpu_active;
++static unsigned int r20cpu_req_logs[CA_END];
++static unsigned int r20cpu_chk_logs[CA_END];
++static unsigned int r20cpu_dev_logs;
++static struct delayed_work r20cpu_check_work;
++static struct delayed_work r20cpu_release_work;
++
++static int exynos_target(struct cpufreq_policy *policy,
++			  unsigned int target_freq,
++			  unsigned int relation);
++
++static unsigned int r20cpu_pin_freq(cluster_type cluster)
++{
++	return cluster == CA15 ? R20CPU_BIG_FREQ : R20CPU_LITTLE_FREQ;
++}
++
++static const char *r20cpu_name(cluster_type cluster)
++{
++	return cluster == CA15 ? "big" : "little";
++}
++
++/* cpufreq_lock must NOT be held */
++static void r20cpu_force(cluster_type cluster, const char *why)
++{
++	struct cpufreq_policy *policy;
++	unsigned int cpu = cpumask_any(&cluster_cpus[cluster]);
++	unsigned int pin = r20cpu_pin_freq(cluster);
++	unsigned int before, after;
++	int ret;
++
++	if (cpu >= nr_cpu_ids)
++		return;
++	policy = cpufreq_cpu_get(cpu);
++	if (!policy)
++		return;
++	before = exynos_getspeed_cluster(cluster);
++	ret = exynos_target(policy, pin, CPUFREQ_RELATION_L);
++	after = exynos_getspeed_cluster(cluster);
++	cpufreq_cpu_put(policy);
++
++	if (r20cpu_chk_logs[cluster] < 40) {
++		r20cpu_chk_logs[cluster]++;
++		pr_info("R20CPU %s %s: was %u, pin %u, now %u (ret %d, blocked %d)\n",
++			r20cpu_name(cluster), why, before, pin, after, ret,
++			exynos_info[cluster]->blocked);
++	}
++}
++
++static void r20cpu_check_fn(struct work_struct *work)
++{
++	cluster_type c;
++
++	if (!r20cpu_active)
++		return;
++	for (c = 0; c < CA_END; c++) {
++		unsigned int now;
++
++		if (!exynos_info[c] || exynos_info[c]->blocked)
++			continue;
++		now = exynos_getspeed_cluster(c);
++		if (now <= 24000)	/* PLL bypass / cluster off */
++			continue;
++		if (now != r20cpu_pin_freq(c))
++			r20cpu_force(c, "check");
++	}
++	if (r20cpu_active)
++		schedule_delayed_work(&r20cpu_check_work, msecs_to_jiffies(R20CPU_CHECK_MS));
++}
++
++static void r20cpu_release_fn(struct work_struct *work)
++{
++	r20cpu_active = false;
++	cancel_delayed_work(&r20cpu_check_work);
++	pr_info("R20CPU released after %d ms, big now %u, little now %u\n",
++		R20CPU_HOLD_MS, exynos_getspeed_cluster(CA15), exynos_getspeed_cluster(CA7));
++}
++
++static void r20cpu_start(void)
++{
++	s64 release_ms;
++
++	INIT_DELAYED_WORK(&r20cpu_check_work, r20cpu_check_fn);
++	INIT_DELAYED_WORK(&r20cpu_release_work, r20cpu_release_fn);
++	r20cpu_active = true;
++	pr_info("R20CPU pin big=%u little=%u hold %d ms (big now %u, little now %u)\n",
++		R20CPU_BIG_FREQ, R20CPU_LITTLE_FREQ, R20CPU_HOLD_MS,
++		exynos_getspeed_cluster(CA15), exynos_getspeed_cluster(CA7));
++	r20cpu_force(CA15, "start");
++	r20cpu_force(CA7, "start");
++	schedule_delayed_work(&r20cpu_check_work, msecs_to_jiffies(R20CPU_CHECK_MS));
++	/* delay so that the release lands about R20CPU_HOLD_MS after kernel start */
++	release_ms = R20CPU_HOLD_MS - ktime_to_ms(ktime_get_boottime());
++	if (release_ms < 0)
++		release_ms = 0;
++	schedule_delayed_work(&r20cpu_release_work, msecs_to_jiffies(release_ms));
++}
++
+ /* Set clock frequency */
+ static int exynos_target(struct cpufreq_policy *policy,
+ 			  unsigned int target_freq,
+@@ -773,6 +891,18 @@ static int exynos_target(struct cpufreq_policy *policy,
+ 
+ 	target_freq = freq_table[index].frequency;
+ 
++	/* N910U r20 TEST BUILD ONLY: hold the pin (see R20CPU above) */
++	if (r20cpu_active) {
++		unsigned int pin = r20cpu_pin_freq(cur);
++
++		if (target_freq != pin && r20cpu_req_logs[cur] < 32) {
++			r20cpu_req_logs[cur]++;
++			pr_info("R20CPU %s req=%u held=%u\n",
++				r20cpu_name(cur), target_freq, pin);
++		}
++		target_freq = pin;
++	}
++
+ 	pr_debug("%s[%d]: new_freq[%d], index[%d]\n",
+ 				__func__, cur, target_freq, index);
+ 
+@@ -781,6 +911,21 @@ static int exynos_target(struct cpufreq_policy *policy,
+ 	if (ret < 0)
+ 		goto out;
+ 
++	/* N910U r20 TEST BUILD ONLY: log the frequency actually set */
++	if (r20cpu_active) {
++		unsigned int pin = r20cpu_pin_freq(cur);
++		unsigned int now = exynos_getspeed_cluster(cur);
++
++		if (freqs[cur]->old != target_freq)
++			pr_info("R20CPU %s set %u -> %u (now %u, pin %u)\n",
++				r20cpu_name(cur), freqs[cur]->old, target_freq, now, pin);
++		else if (now != pin && now > 24000 && r20cpu_dev_logs < 40) {
++			r20cpu_dev_logs++;
++			pr_info("R20CPU %s now %u differs from pin %u\n",
++				r20cpu_name(cur), now, pin);
++		}
++	}
++
+ 	/* save current frequency */
+ 	freqs[cur]->old = target_freq;
+ 
+@@ -2171,6 +2316,9 @@ static int __init exynos_cpufreq_init(void)
+ 						msecs_to_jiffies(1000));
+ 	}
+ 
++	/* N910U r20 TEST BUILD ONLY: start the CPU pin */
++	r20cpu_start();
++
+ 	exynos_cpufreq_init_done = true;
+ 	exynos_cpufreq_init_notify_call_chain(CPUFREQ_INIT_COMPLETE);
+ 
+-- 
+2.47.3
+

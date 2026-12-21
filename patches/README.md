@@ -8,6 +8,18 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r20 (2026-12-21): diagnostic test build - TEST ONLY (prepared, not built yet)
+
+One kernel change on top of the r19 tree: pin the CPU cluster frequencies during boot.
+
+| Patch | Tree / local commit | What | Why (log evidence) | Risk |
+|---|---|---|---|---|
+| `kernel/samsung/universal5433/test-only-r20/0001-exynos5433-r20-TEST-ONLY-pin-big-CPU-1200-MHz-little.patch` | kernel `d3abe6eb096` | Holds the big cluster (A57) at 1200 MHz and the little cluster (A53) at 800 MHz from cpufreq init (about 1.5 s) until 120 s after kernel start. In `exynos_target()` the pin replaces the request after PM QoS min/max and the IPA clamp, before the table lookup and scaling, so nothing overwrites it. A check every 250 ms reads the real PLL rate and re-applies the pin if a running cluster is not at its pin. While cpufreq is blocked (hotplug transition, suspend, reboot) nothing is changed. New log marker `R20CPU` | r19: INT really pinned at 267 MHz and MIF at 543 MHz, yet 6 of 6 boots froze the old way (19.1-19.6 s, 0.24-0.67 s after screen-on). INT/MIF frequency ruled out; CPU DVFS is the last untested candidate | Medium: boot runs at fixed middle frequencies; big cluster loses its 1500 MHz boot floor |
+
+Kept from r19/r18: r19 INT/MIF pin (`081eb3eabf1`), touchkeys and LED on (R16TK reverted), GPS fixes (trelte-common `9de0939`, `c02686f`, `631a179`), R17KD, heartbeat R11HB/R12HB/R12HBT, boot animation on.
+
+Not built yet: / is below 10 GB free.
+
 ## test-only-r19 (2026-12-21): diagnostic test build - TEST ONLY
 
 One change on top of the r18 trees: the r14 bus pin re-applied, with the r14 INT placement bug fixed.
