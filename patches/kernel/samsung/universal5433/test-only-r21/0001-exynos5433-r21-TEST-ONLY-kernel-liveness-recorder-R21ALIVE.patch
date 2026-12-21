@@ -1,0 +1,419 @@
+From 4fa117f44dab0255726ec7b875404796d78610ee Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Mon, 21 Dec 2026 23:54:13 +0800
+Subject: [PATCH] exynos5433: r21 TEST ONLY - kernel liveness recorder in RAM
+ surviving warm reset, printed next boot (R21ALIVE)
+
+---
+ arch/arm/mach-exynos/Makefile                 |   1 +
+ arch/arm/mach-exynos/mach-universal5433.c     |   2 +
+ arch/arm/mach-exynos/n910u-r21-alive.c        | 334 ++++++++++++++++++
+ drivers/video/exynos/decon_display/decon_fb.c |   3 +
+ .../video/exynos/panels/s6e3ha2_mipi_lcd.c    |   3 +
+ 5 files changed, 343 insertions(+)
+ create mode 100644 arch/arm/mach-exynos/n910u-r21-alive.c
+
+diff --git a/arch/arm/mach-exynos/Makefile b/arch/arm/mach-exynos/Makefile
+index b36c1cdf5e0..e0720d15d2b 100644
+--- a/arch/arm/mach-exynos/Makefile
++++ b/arch/arm/mach-exynos/Makefile
+@@ -16,6 +16,7 @@ obj-$(CONFIG_ARCH_EXYNOS)	+= common.o
+ obj-$(CONFIG_SOC_EXYNOS5430)	+= asv-exynos.o asv-exynos5430.o pm_domains-exynos5430.o
+ obj-$(CONFIG_SOC_EXYNOS5433)	+= asv-exynos.o asv-exynos5433.o pm_domains-exynos5433.o asv-exynos5433_cal.o otp.o
+ obj-$(CONFIG_SOC_EXYNOS5433)	+= n910u-r11-heartbeat.o
++obj-$(CONFIG_SOC_EXYNOS5433)	+= n910u-r21-alive.o
+ obj-$(CONFIG_SOC_EXYNOS5422)	+= asv-exynos.o asv-exynos5422.o pm_domains-exynos5422.o
+ 
+ obj-$(CONFIG_EXYNOS5430_BTS)	+= bts-exynos5430.o
+diff --git a/arch/arm/mach-exynos/mach-universal5433.c b/arch/arm/mach-exynos/mach-universal5433.c
+index 4d4c85710f2..c47d0d21390 100644
+--- a/arch/arm/mach-exynos/mach-universal5433.c
++++ b/arch/arm/mach-exynos/mach-universal5433.c
+@@ -66,6 +66,8 @@ static void __init universal5433_reserve(void)
+ 			(unsigned long)lli_phys_addr + MIPI_LLI_RESERVE_SIZE);
+ #endif
+ 	init_exynos_ion_contig_heap();
++	/* N910U r21 TEST BUILD ONLY: R21ALIVE recorder RAM (gap between sec_log and sec_tima_log) */
++	memblock_reserve(0x26200000, 0x2000);
+ #if defined(CONFIG_SEC_DEBUG) && defined(CONFIG_SPARSEMEM)
+ 	sec_debug_memblock_reserve();
+ #endif
+diff --git a/arch/arm/mach-exynos/n910u-r21-alive.c b/arch/arm/mach-exynos/n910u-r21-alive.c
+new file mode 100644
+index 00000000000..934b8380938
+--- /dev/null
++++ b/arch/arm/mach-exynos/n910u-r21-alive.c
+@@ -0,0 +1,334 @@
++/*
++ * N910U r21 TEST BUILD ONLY: kernel liveness recorder (R21ALIVE).
++ *
++ * Every saved log (kernel heartbeat included) reaches /data through logd,
++ * so a stuck logd, stuck /data writes and a locked-up kernel all look the
++ * same: the persisted log just stops. This recorder does not use logd,
++ * workqueues or printk at run time:
++ *
++ *  - An hrtimer (hard-IRQ context) fires every 50 ms and appends a record
++ *    (counter, boottime ms, CPU, online CPUs) to a ring in RAM.
++ *  - Display markers are appended from the panel brightness update and from
++ *    the framebuffer blank/unblank call.
++ *  - The ring lives at physical 0x26200000..0x26202000 (8 KiB), the unused
++ *    gap between the Samsung sec_log buffer (ends 0x26200000) and the
++ *    sec_tima_log buffer (starts 0x26202000). Both neighbours are reserved
++ *    by the kernel and keep their contents across a warm reset (sec_log
++ *    finds its old magic and saves last_kmsg). The gap is reserved here too
++ *    and mapped uncached, so every write goes straight to DRAM.
++ *  - The header has a magic and a checksum; each record has a checksum.
++ *    Stale or garbage data is reported and ignored.
++ *  - On the next boot (early_initcall) the previous boot's records are
++ *    copied and printed as "R21ALIVE" lines, before the new boot starts
++ *    writing. If that boot freezes too, the lines are still early enough
++ *    (about 1 s) to be persisted.
++ *
++ * A full power loss (battery removed, or off for a long time) clears DRAM.
++ * Remove before release.
++ */
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/hrtimer.h>
++#include <linux/ktime.h>
++#include <linux/io.h>
++#include <linux/memblock.h>
++#include <linux/smp.h>
++#include <linux/cpumask.h>
++#include <linux/string.h>
++#include <linux/math64.h>
++#include <linux/errno.h>
++#include <linux/types.h>
++#include <linux/spinlock.h>
++
++#define R21_PA		0x26200000UL
++#define R21_SIZE	0x2000UL
++#define R21_MAGIC	0x52323141	/* "R21A" */
++#define R21_VERSION	1
++#define R21_PERIOD_MS	50
++#define R21_HDR_WORDS	16
++#define R21_REC_WORDS	4
++#define R21_NREC	((R21_SIZE / 4 - R21_HDR_WORDS) / R21_REC_WORDS)
++#define R21_PRINT_MAX	480
++
++/* header word indexes */
++#define H_MAGIC		0
++#define H_VERSION	1
++#define H_BOOT		2
++#define H_TOTAL		3	/* records written this boot (not wrapped count) */
++#define H_NEXT		4	/* next slot to write */
++#define H_PERIOD	5
++#define H_NREC		6
++#define H_SUM		7
++
++#define R21_MARK_TICK	0
++#define R21_MARK_BRIGHT	1
++#define R21_MARK_BLANK	2
++#define R21_MARK_START	3
++
++static void __iomem *r21_base;
++static struct hrtimer r21_timer;
++static DEFINE_SPINLOCK(r21_lock);
++static u32 r21_tick;
++static bool r21_active;
++static u32 r21_prev_hdr[R21_HDR_WORDS];
++static u32 r21_prev[R21_NREC][R21_REC_WORDS];
++static int r21_prev_state;	/* 0 none/invalid, 1 valid, -1 bad checksum */
++static u32 r21_prev_bad;
++
++static inline u32 r21_rd(unsigned int word)
++{
++	return readl(r21_base + word * 4);
++}
++
++static inline void r21_wr(unsigned int word, u32 v)
++{
++	writel(v, r21_base + word * 4);
++}
++
++static u32 r21_hdr_sum(const u32 *h)
++{
++	u32 s = 0x9e3779b9;
++	int i;
++
++	for (i = 0; i < H_SUM; i++)
++		s = (s << 5) + s + h[i];
++	return s;
++}
++
++static u32 r21_rec_sum(u32 a, u32 b, u32 c)
++{
++	return (a * 2654435761U) ^ (b * 40503U) ^ (c * 2246822519U) ^ 0x52544b31U;
++}
++
++/* header checksum of what is currently in RAM */
++static bool r21_hdr_ok(u32 *h)
++{
++	int i;
++
++	for (i = 0; i < R21_HDR_WORDS; i++)
++		h[i] = r21_rd(i);
++	return h[H_MAGIC] == R21_MAGIC && h[H_VERSION] == R21_VERSION &&
++	       h[H_NREC] == R21_NREC && h[H_NEXT] < R21_NREC &&
++	       h[H_SUM] == r21_hdr_sum(h);
++}
++
++static void r21_hdr_write(u32 boot)
++{
++	u32 h[R21_HDR_WORDS];
++	int i;
++
++	memset(h, 0, sizeof(h));
++	h[H_MAGIC] = R21_MAGIC;
++	h[H_VERSION] = R21_VERSION;
++	h[H_BOOT] = boot;
++	h[H_TOTAL] = 0;
++	h[H_NEXT] = 0;
++	h[H_PERIOD] = R21_PERIOD_MS;
++	h[H_NREC] = R21_NREC;
++	h[H_SUM] = r21_hdr_sum(h);
++	/* write magic last so a torn header is never accepted */
++	for (i = 1; i < R21_HDR_WORDS; i++)
++		r21_wr(i, h[i]);
++	r21_wr(H_MAGIC, h[H_MAGIC]);
++}
++
++/* Append one record. Caller must hold r21_lock. */
++static void r21_put(u32 type, u32 value)
++{
++	u32 ms = (u32)ktime_to_ms(ktime_get_boottime());
++	u32 next = r21_rd(H_NEXT);
++	u32 total = r21_rd(H_TOTAL);
++	u32 a, b, c;
++	unsigned int w;
++
++	if (next >= R21_NREC)
++		next = 0;
++	a = ms;
++	b = ((type & 0xf) << 28) | (r21_tick & 0x0fffffff);
++	c = (value & 0xffff) | ((u32)(smp_processor_id() & 0xf) << 16) |
++	    (((u32)num_online_cpus() & 0xf) << 20);
++	w = R21_HDR_WORDS + next * R21_REC_WORDS;
++	r21_wr(w, a);
++	r21_wr(w + 1, b);
++	r21_wr(w + 2, c);
++	r21_wr(w + 3, r21_rec_sum(a, b, c));
++
++	next = (next + 1) % R21_NREC;
++	total++;
++	r21_wr(H_NEXT, next);
++	r21_wr(H_TOTAL, total);
++	{
++		u32 h[R21_HDR_WORDS];
++		int i;
++
++		for (i = 0; i < R21_HDR_WORDS; i++)
++			h[i] = r21_rd(i);
++		r21_wr(H_SUM, r21_hdr_sum(h));
++	}
++}
++
++static void r21_mark(u32 type, u32 value)
++{
++	unsigned long flags;
++
++	if (!r21_active || !r21_base)
++		return;
++	spin_lock_irqsave(&r21_lock, flags);
++	if (r21_active)
++		r21_put(type, value);
++	spin_unlock_irqrestore(&r21_lock, flags);
++}
++
++void n910u_r21_mark_brightness(int brightness)
++{
++	r21_mark(R21_MARK_BRIGHT, (u32)brightness);
++}
++
++void n910u_r21_mark_blank(int blank_mode)
++{
++	r21_mark(R21_MARK_BLANK, (u32)blank_mode);
++}
++
++static enum hrtimer_restart r21_timer_fn(struct hrtimer *t)
++{
++	unsigned long flags;
++
++	if (!r21_active)
++		return HRTIMER_NORESTART;
++	spin_lock_irqsave(&r21_lock, flags);
++	r21_tick++;
++	r21_put(R21_MARK_TICK, 0);
++	spin_unlock_irqrestore(&r21_lock, flags);
++	hrtimer_forward_now(t, ktime_set(0, R21_PERIOD_MS * NSEC_PER_MSEC));
++	return HRTIMER_RESTART;
++}
++
++static int __init r21_early_init(void)
++{
++	u32 h[R21_HDR_WORDS];
++	unsigned int i;
++	int ret;
++
++	ret = memblock_is_region_reserved(R21_PA, R21_SIZE);
++	r21_base = ioremap(R21_PA, R21_SIZE);
++	if (!r21_base) {
++		pr_info("R21ALIVE: ioremap of 0x%lx failed\n", R21_PA);
++		return 0;
++	}
++
++	if (r21_hdr_ok(h)) {
++		memcpy(r21_prev_hdr, h, sizeof(h));
++		for (i = 0; i < R21_NREC; i++) {
++			unsigned int w = R21_HDR_WORDS + i * R21_REC_WORDS;
++
++			r21_prev[i][0] = r21_rd(w);
++			r21_prev[i][1] = r21_rd(w + 1);
++			r21_prev[i][2] = r21_rd(w + 2);
++			r21_prev[i][3] = r21_rd(w + 3);
++		}
++		r21_prev_state = 1;
++		r21_hdr_write(h[H_BOOT] + 1);
++	} else {
++		r21_prev_state = (h[H_MAGIC] == R21_MAGIC) ? -1 : 0;
++		r21_prev_bad = h[H_MAGIC];
++		r21_hdr_write(1);
++	}
++	r21_put(R21_MARK_START, 0);
++
++	hrtimer_init(&r21_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++	r21_timer.function = r21_timer_fn;
++	r21_active = true;
++	hrtimer_start(&r21_timer, ktime_set(0, R21_PERIOD_MS * NSEC_PER_MSEC),
++		      HRTIMER_MODE_REL);
++	pr_info("R21ALIVE: recorder started, RAM 0x%lx size 0x%lx slots %u, every %d ms, reserved %d, prev state %d\n",
++		R21_PA, R21_SIZE, (unsigned int)R21_NREC, R21_PERIOD_MS, ret,
++		r21_prev_state);
++	return 0;
++}
++early_initcall(r21_early_init);
++
++static const char *r21_type_name(u32 t)
++{
++	switch (t) {
++	case R21_MARK_TICK:	return "tick";
++	case R21_MARK_BRIGHT:	return "brightness";
++	case R21_MARK_BLANK:	return "blank";
++	case R21_MARK_START:	return "start";
++	}
++	return "unknown";
++}
++
++static void r21_print_prev(void)
++{
++	u32 total, next, n, start, i, printed = 0, bad = 0;
++	u32 last_tick_ms = 0, last_tick = 0;
++
++	if (r21_prev_state == 0) {
++		pr_info("R21ALIVE prev: no saved records (magic %08x)\n", r21_prev_bad);
++		return;
++	}
++	if (r21_prev_state < 0) {
++		pr_info("R21ALIVE prev: header magic found but checksum bad, ignored\n");
++		return;
++	}
++	total = r21_prev_hdr[H_TOTAL];
++	next = r21_prev_hdr[H_NEXT];
++	n = total < R21_NREC ? total : R21_NREC;
++	start = total < R21_NREC ? 0 : next;
++	pr_info("R21ALIVE prev: boot counter %u, records written %u, kept %u, period %u ms\n",
++		r21_prev_hdr[H_BOOT], total, n, r21_prev_hdr[H_PERIOD]);
++
++	/* Pass 1: summary of ticks and markers. */
++	for (i = 0; i < n; i++) {
++		u32 idx = (start + i) % R21_NREC;
++		u32 a = r21_prev[idx][0], b = r21_prev[idx][1], c = r21_prev[idx][2];
++		u32 type = b >> 28;
++
++		if (r21_prev[idx][3] != r21_rec_sum(a, b, c)) {
++			bad++;
++			continue;
++		}
++		if (type == R21_MARK_TICK) {
++			last_tick_ms = a;
++			last_tick = b & 0x0fffffff;
++		}
++	}
++	pr_info("R21ALIVE prev: last valid tick %u at %u ms, bad records %u\n",
++		last_tick, last_tick_ms, bad);
++
++	/* Pass 2: print records, newest R21_PRINT_MAX if there are more. */
++	if (n > R21_PRINT_MAX) {
++		start = (start + (n - R21_PRINT_MAX)) % R21_NREC;
++		n = R21_PRINT_MAX;
++	}
++	for (i = 0; i < n; i++) {
++		u32 idx = (start + i) % R21_NREC;
++		u32 a = r21_prev[idx][0], b = r21_prev[idx][1], c = r21_prev[idx][2];
++		u32 type = b >> 28;
++
++		if (r21_prev[idx][3] != r21_rec_sum(a, b, c)) {
++			pr_info("R21ALIVE prev: slot %u bad checksum\n", idx);
++			continue;
++		}
++		printed++;
++		if (type == R21_MARK_TICK)
++			pr_info("R21ALIVE prev: t=%u.%03u tick=%u cpu=%u online=%u\n",
++				a / 1000, a % 1000, b & 0x0fffffff,
++				(c >> 16) & 0xf, (c >> 20) & 0xf);
++		else
++			pr_info("R21ALIVE prev: t=%u.%03u mark %s value=%d tick=%u cpu=%u online=%u\n",
++				a / 1000, a % 1000, r21_type_name(type),
++				type == R21_MARK_BRIGHT ? (int)(s16)(c & 0xffff) :
++				(type == R21_MARK_BLANK ? (int)(c & 0xffff) : 0),
++				b & 0x0fffffff, (c >> 16) & 0xf, (c >> 20) & 0xf);
++	}
++	pr_info("R21ALIVE prev: end, printed %u records\n", printed);
++}
++
++static int __init r21_late_print(void)
++{
++	if (r21_base)
++		r21_print_prev();
++	return 0;
++}
++late_initcall(r21_late_print);
+diff --git a/drivers/video/exynos/decon_display/decon_fb.c b/drivers/video/exynos/decon_display/decon_fb.c
+index a70a8bda5dc..c985f095c71 100644
+--- a/drivers/video/exynos/decon_display/decon_fb.c
++++ b/drivers/video/exynos/decon_display/decon_fb.c
+@@ -1,3 +1,4 @@
++extern void n910u_r21_mark_blank(int blank_mode);
+ /* linux/drivers/decon_display/decon-fb.c
+  *
+  * Copyright 2013-2015 Samsung Electronics
+@@ -983,6 +984,8 @@ static int s3c_fb_blank(int blank_mode, struct fb_info *info)
+ 	struct display_driver *dispdrv;
+ 
+ 	dev_info(sfb->dev, "+%s: %d\n", __func__, blank_mode);
++	/* N910U r21 TEST BUILD ONLY: record framebuffer blank/unblank */
++	n910u_r21_mark_blank(blank_mode);
+ 	save_decon_operation_time(OPS_CALL_FB_BLANK_IN);
+ 
+ #ifdef CONFIG_USE_VSYNC_SKIP
+diff --git a/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c b/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c
+index 61024b34c1b..9727802881f 100644
+--- a/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c
++++ b/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c
+@@ -1,3 +1,4 @@
++extern void n910u_r21_mark_brightness(int brightness);
+ /* drivers/video/decon_display/s6e3ha2_mipi_lcd.c
+  *
+  * Samsung SoC MIPI LCD driver.
+@@ -1138,6 +1139,8 @@ static int update_brightness(struct lcd_info *lcd, u8 force)
+ 
+ 		dev_info(&lcd->ld->dev, "brightness=%d, bl=%d, candela=%d\n",
+ 			lcd->brightness, lcd->bl, index_brightness_table[lcd->bl]);
++		/* N910U r21 TEST BUILD ONLY: record panel brightness change */
++		n910u_r21_mark_brightness(lcd->brightness);
+ 	}
+ 
+ 	mutex_unlock(&lcd->bl_lock);
+-- 
+2.47.3
+

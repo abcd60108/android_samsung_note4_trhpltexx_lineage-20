@@ -8,6 +8,16 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r21 (2026-12-21): diagnostic test build - TEST ONLY
+
+One kernel change on top of the r20 tree: a kernel liveness recorder that does not go through logd.
+
+| Patch | Tree / local commit | What | Why (log evidence) | Risk |
+|---|---|---|---|---|
+| `kernel/samsung/universal5433/test-only-r21/0001-exynos5433-r21-TEST-ONLY-kernel-liveness-recorder-R21ALIVE.patch` | kernel `4fa117f44da` | New `arch/arm/mach-exynos/n910u-r21-alive.c`: an hrtimer (hard-IRQ context, no workqueue, no logd) writes a record every 50 ms (tick counter, boottime ms, CPU, online CPUs) into a ring of 508 records in RAM at physical 0x26200000..0x26202000, the unused 8 KiB gap between the Samsung sec_log buffer (ends 0x26200000) and sec_tima_log (starts 0x26202000). The gap is reserved with memblock in `universal5433_reserve()` and mapped uncached. Panel brightness changes (`update_brightness()` in s6e3ha2) and framebuffer blank/unblank calls (`s3c_fb_blank()`) add marker records. Header with magic `R21A`, version and checksum; each record has a checksum. At `early_initcall` the previous boot's records are copied, then a new header is written; at `late_initcall` they are printed as `R21ALIVE prev: ...` lines | r20: CPU pin really applied (big 1200 / little 800 MHz), yet the boot froze the old way at 21.320 s, 0.679 s after screen-on. CPU frequency ruled out. All saved logs go through logd, so it is unknown whether the kernel kept running after the log stopped | Low: only writes 8 KiB of otherwise unused reserved RAM and adds a 50 ms hrtimer |
+
+Kept from r20/r19/r18: r20 CPU pin (`d3abe6eb096`), r19 INT/MIF pin (`081eb3eabf1`), touchkeys and LED on (R16TK reverted), GPS fixes, R17KD, heartbeat R12HB/R12HBT, boot animation on. The screen is not kept off.
+
 ## test-only-r20 (2026-12-21): diagnostic test build - TEST ONLY (prepared, not built yet)
 
 One kernel change on top of the r19 tree: pin the CPU cluster frequencies during boot.
