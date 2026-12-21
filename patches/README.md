@@ -8,6 +8,18 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r19 (2026-12-21): diagnostic test build - TEST ONLY
+
+One change on top of the r18 trees: the r14 bus pin re-applied, with the r14 INT placement bug fixed.
+
+| Patch | Tree / local commit | What | Why (log evidence) | Risk |
+|---|---|---|---|---|
+| `kernel/samsung/universal5433/test-only-r19/0001-exynos5433-r19-TEST-ONLY-r14-pin-MIF-543-INT-267-MHz.patch` | kernel `081eb3eabf1` | Re-applies the reverted r14 pin (`432cb43e71b`): MIF held at 543 MHz and INT held at 267 MHz from driver probe until 120 s. In `exynos5_devfreq_int_target()` the INT override now runs BEFORE `devfreq_recommended_opp()`, as in the MIF driver. New log marker `R19INT`: the probe line prints the INT frequency after the pin, and every INT frequency change while the pin is held is logged as `R19INT int set <old> -> <new>` | r14 log: `R14PIN mif=543000 int=267000 applied (int now 400000 ...)`, because r14 set the INT pin after the OPP lookup and `*target_freq = opp_get_freq(target_opp)` overwrote it. So r14 pinned MIF only, and INT was never tested. r18 froze 3 of 3 times in the old way | Low/medium: same as the r14 MIF pin, which ran fine; INT at 267 MHz is a middle OPP with its normal ASV voltage |
+
+Kept from r18: touchkeys and LED on (R16TK reverted, `d75df6c202d`), GPS fixes (trelte-common `9de0939`, `c02686f`, `631a179`), R17KD (hardware/samsung `f48e814`), heartbeat R11HB/R12HB/R12HBT, boot animation on.
+
+Built as `lineage-20.0-20261221-UNOFFICIAL-trhpltexx-enforcing.zip` (kernel #38). Not uploaded.
+
 ## r17 (2026-12-17): diagnostic test build - TEST ONLY
 
 r17 = r16 state + boot animation turned back on (user request) + IKeyDisabler stub fix (user request, after the r16 logs).

@@ -1,0 +1,310 @@
+From 081eb3eabf196bca8a38baf595a05264ce255d14 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Mon, 21 Dec 2026 21:56:28 +0800
+Subject: [PATCH] exynos5433: r19 TEST ONLY - r14 pin (MIF 543 / INT 267 MHz,
+ 120 s) with the INT override fixed (R19INT)
+
+Re-applies the reverted r14 pin (432cb43e71b, reverted by 7e96cb836b7): MIF held at
+543 MHz and INT held at 267 MHz from driver probe until 120 s later.
+
+r14 applied the INT override after devfreq_recommended_opp(), so
+*target_freq = opp_get_freq(target_opp) overwrote it and INT was never pinned
+(r14 log: "int now 400000" right after the pin). The INT override now runs before
+devfreq_recommended_opp(), as the MIF driver does.
+
+New log marker R19INT: the probe line prints the INT frequency after applying the
+pin, and every INT frequency change while the pin is held is logged as
+"R19INT int set <old> -> <new>".
+
+TEST BUILD ONLY. Remove for release.
+---
+ drivers/devfreq/exynos5_bus_int.c | 88 ++++++++++++++++++++++++++++++-
+ drivers/devfreq/exynos5_bus_mif.c | 74 +++++++++++++++++++++++++-
+ 2 files changed, 159 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/devfreq/exynos5_bus_int.c b/drivers/devfreq/exynos5_bus_int.c
+index 38ba8a8635a..bc9044d7451 100644
+--- a/drivers/devfreq/exynos5_bus_int.c
++++ b/drivers/devfreq/exynos5_bus_int.c
+@@ -77,6 +77,27 @@ struct pm_qos_request min_int_thermal_qos;
+ struct pm_qos_request exynos5_int_bts_qos;
+ struct device *int_dev;
+ 
++/*
++ * N910U r14 TEST BUILD ONLY: pin MIF at 543 MHz and INT at 267 MHz (both
++ * middle OPP levels, voltages from the normal ASV table) from driver probe
++ * until 120 s later. Every devfreq target request is forced to the pin value
++ * while it is held, so the governor, PM QoS (boot floor, BTS/display, GPU,
++ * thermal floors), thermal ceilings and sysfs min/max cannot move it.
++ * The pin is dropped early on reboot or suspend so those paths work as stock.
++ * r10-r13 froze at 17-22 s, inside the stock 40 s max-frequency boot lock;
++ * this checks whether MIF/INT at top frequency/voltage is involved.
++ * Remove for release.
++ */
++#include <linux/workqueue.h>
++#define R14PIN_MIF_FREQ		(543000)
++#define R14PIN_INT_FREQ		(267000)
++#define R14PIN_HOLD_MS		(120000)
++static bool r14pin_int_active = true;
++static unsigned long r14pin_int_last_demand;
++static unsigned int r14pin_int_demand_logs;
++static struct delayed_work r14pin_int_release_work;
++static unsigned int r19int_set_logs;
++
+ static int exynos5_devfreq_int_target(struct device *dev,
+ 					unsigned long *target_freq,
+ 					u32 flags)
+@@ -92,6 +113,22 @@ static int exynos5_devfreq_int_target(struct device *dev,
+ 
+ 	mutex_lock(&data->lock);
+ 
++	/* N910U r19 TEST BUILD ONLY: hold the INT pin (see R14PIN/R19INT above).
++	 * r14 applied this AFTER devfreq_recommended_opp(), so the pinned value was
++	 * overwritten by *target_freq = opp_get_freq(target_opp) and INT was never
++	 * pinned. Apply it BEFORE, as the MIF driver does. */
++	if (r14pin_int_active) {
++		unsigned long demand = pm_qos_request(PM_QOS_DEVICE_THROUGHPUT);
++
++		if (demand != r14pin_int_last_demand && r14pin_int_demand_logs < 64) {
++			r14pin_int_demand_logs++;
++			r14pin_int_last_demand = demand;
++			pr_info("R19INT int qos_min=%lu req=%lu held=%d\n",
++				demand, *target_freq, R14PIN_INT_FREQ);
++		}
++		*target_freq = R14PIN_INT_FREQ;
++	}
++
+ 	rcu_read_lock();
+ 	target_opp = devfreq_recommended_opp(dev, target_freq, flags);
+ 	if (IS_ERR(target_opp)) {
+@@ -128,6 +165,13 @@ static int exynos5_devfreq_int_target(struct device *dev,
+ 
+ 	pr_debug("INT %lu ===================> %lu\n", old_freq, *target_freq);
+ 
++	/* N910U r19 TEST BUILD ONLY: log the INT frequency actually being set */
++	if (r14pin_int_active && r19int_set_logs < 200) {
++		r19int_set_logs++;
++		pr_info("R19INT int set %lu -> %lu (volt %lu, pin %d)\n",
++			old_freq, *target_freq, target_volt, R14PIN_INT_FREQ);
++	}
++
+ 	if (old_freq < *target_freq) {
+ 		if (data->int_set_volt)
+ 			data->int_set_volt(data, target_volt, target_volt + VOLT_STEP);
+@@ -226,6 +270,13 @@ static int exynos5_devfreq_int_reboot_notifier(struct notifier_block *nb, unsign
+ 	struct devfreq_data_int *data = dev_get_drvdata(int_dev);
+ 	struct devfreq *devfreq_int = data->devfreq;
+ 
++	/* N910U r14 TEST BUILD ONLY: drop the pin so the stock path applies */
++	if (r14pin_int_active) {
++		cancel_delayed_work(&r14pin_int_release_work);
++		r14pin_int_active = false;
++		pr_info("R19INT released int (reboot)\n");
++	}
++
+ 	devfreq_int->max_freq = freq;
+ 	mutex_lock(&devfreq_int->lock);
+ 	update_devfreq(devfreq_int);
+@@ -238,6 +289,21 @@ static struct notifier_block exynos5_int_reboot_notifier = {
+ 	.notifier_call = exynos5_devfreq_int_reboot_notifier,
+ };
+ 
++/* N910U r14 TEST BUILD ONLY: end of the 120 s pin */
++static void r14pin_int_release_fn(struct work_struct *work)
++{
++	struct devfreq_data_int *data = dev_get_drvdata(int_dev);
++
++	if (!r14pin_int_active)
++		return;
++	mutex_lock(&data->devfreq->lock);
++	r14pin_int_active = false;
++	update_devfreq(data->devfreq);
++	mutex_unlock(&data->devfreq->lock);
++	pr_info("R19INT released int after %d ms, int now %lu\n",
++		R14PIN_HOLD_MS, data->devfreq->previous_freq);
++}
++
+ static int exynos5_devfreq_int_probe(struct platform_device *pdev)
+ {
+ 	int ret = 0;
+@@ -320,6 +386,15 @@ static int exynos5_devfreq_int_probe(struct platform_device *pdev)
+ #endif
+ 	data->use_dvfs = true;
+ 
++	/* N910U r14 TEST BUILD ONLY: apply the pin now, release it in 120 s */
++	INIT_DELAYED_WORK(&r14pin_int_release_work, r14pin_int_release_fn);
++	mutex_lock(&data->devfreq->lock);
++	update_devfreq(data->devfreq);
++	mutex_unlock(&data->devfreq->lock);
++	pr_info("R19INT mif=543000 int=267000 applied, override before opp lookup (int now %lu, hold %d ms)\n",
++		data->devfreq->previous_freq, R14PIN_HOLD_MS);
++	schedule_delayed_work(&r14pin_int_release_work, msecs_to_jiffies(R14PIN_HOLD_MS));
++
+ 	return ret;
+ err_nb:
+ 	devfreq_remove_device(data->devfreq);
+@@ -356,6 +431,13 @@ static int exynos5_devfreq_int_remove(struct platform_device *pdev)
+ 
+ static int exynos5_devfreq_int_suspend(struct device *dev)
+ {
++	/* N910U r14 TEST BUILD ONLY: drop the pin so the stock path applies */
++	if (r14pin_int_active) {
++		cancel_delayed_work(&r14pin_int_release_work);
++		r14pin_int_active = false;
++		pr_info("R19INT released int (suspend)\n");
++	}
++
+ #ifdef CONFIG_ARM_EXYNOS5433_BUS_DEVFREQ_TEMP_INT_MINLOCK
+ 	if (pm_qos_request_active(&exynos5_int_qos) && (system_rev >= 4))
+ 		pm_qos_update_request(&exynos5_int_qos, exynos5_devfreq_int_profile.initial_freq);
+@@ -407,15 +489,17 @@ static int __init exynos5_devfreq_int_qos_init(void)
+ 	pm_qos_add_request(&exynos5_int_bts_qos, PM_QOS_DEVICE_THROUGHPUT, exynos5433_qos_int.default_qos);
+ #ifdef CONFIG_ARM_EXYNOS5433_BUS_DEVFREQ_TEMP_INT_MINLOCK
+ 	if(system_rev >= 4) {
++		/* N910U r14 TEST BUILD ONLY: boot floor 267 MHz for 120 s (stock: initial 400 MHz, 40 s) */
+ 		pm_qos_update_request_timeout(&exynos5_int_qos,
+-					exynos5_devfreq_int_profile.initial_freq, 40000 * 1000);
++					R14PIN_INT_FREQ, R14PIN_HOLD_MS * 1000);
+ 	} else {
+ 		pr_info("DEVFREQ(INT) : Set 400 INT MINLOCK because HWREV is %d(under HWREV 04)\n", system_rev);
+ 	        pm_qos_update_request(&exynos5_int_qos,exynos5_devfreq_int_profile.initial_freq);
+ 	}
+ #else
++	/* N910U r14 TEST BUILD ONLY: boot floor 267 MHz for 120 s (stock: initial 400 MHz, 40 s) */
+ 	pm_qos_update_request_timeout(&exynos5_int_qos,
+-					exynos5_devfreq_int_profile.initial_freq, 40000 * 1000);
++					R14PIN_INT_FREQ, R14PIN_HOLD_MS * 1000);
+ #endif
+ 	return 0;
+ }
+diff --git a/drivers/devfreq/exynos5_bus_mif.c b/drivers/devfreq/exynos5_bus_mif.c
+index 03ce8d492e7..527ece80fb0 100644
+--- a/drivers/devfreq/exynos5_bus_mif.c
++++ b/drivers/devfreq/exynos5_bus_mif.c
+@@ -75,6 +75,26 @@ struct pm_qos_request min_mif_thermal_qos;
+ struct pm_qos_request exynos5_mif_bts_qos;
+ struct device *mif_dev;
+ 
++/*
++ * N910U r14 TEST BUILD ONLY: pin MIF at 543 MHz and INT at 267 MHz (both
++ * middle OPP levels, voltages from the normal ASV table) from driver probe
++ * until 120 s later. Every devfreq target request is forced to the pin value
++ * while it is held, so the governor, PM QoS (boot floor, BTS/display, GPU,
++ * thermal floors), thermal ceilings and sysfs min/max cannot move it.
++ * The pin is dropped early on reboot or suspend so those paths work as stock.
++ * r10-r13 froze at 17-22 s, inside the stock 40 s max-frequency boot lock;
++ * this checks whether MIF/INT at top frequency/voltage is involved.
++ * Remove for release.
++ */
++#include <linux/workqueue.h>
++#define R14PIN_MIF_FREQ		(543000)
++#define R14PIN_INT_FREQ		(267000)
++#define R14PIN_HOLD_MS		(120000)
++static bool r14pin_mif_active = true;
++static unsigned long r14pin_mif_last_demand;
++static unsigned int r14pin_mif_demand_logs;
++static struct delayed_work r14pin_mif_release_work;
++
+ static inline int exynos5_devfreq_mif_get_idx(struct devfreq_opp_table *table,
+ 				unsigned int size,
+ 				unsigned long freq)
+@@ -110,6 +130,19 @@ static int exynos5_devfreq_mif_target(struct device *dev,
+ 			devfreq_mif_ch0_work.max_freq,
+ 			devfreq_mif_ch1_work.max_freq);
+ 
++	/* N910U r14 TEST BUILD ONLY: hold the pin (see R14PIN above) */
++	if (r14pin_mif_active) {
++		unsigned long demand = pm_qos_request(PM_QOS_BUS_THROUGHPUT);
++
++		if (demand != r14pin_mif_last_demand && r14pin_mif_demand_logs < 64) {
++			r14pin_mif_demand_logs++;
++			r14pin_mif_last_demand = demand;
++			pr_info("R14PIN mif qos_min=%lu req=%lu held=%d\n",
++				demand, *target_freq, R14PIN_MIF_FREQ);
++		}
++		*target_freq = R14PIN_MIF_FREQ;
++	}
++
+ 	rcu_read_lock();
+ 	target_opp = devfreq_recommended_opp(dev, target_freq, flags);
+ 	if (IS_ERR(target_opp)) {
+@@ -289,6 +322,13 @@ static int exynos5_devfreq_mif_reboot_notifier(struct notifier_block *nb, unsign
+ 	struct devfreq_data_mif *data = dev_get_drvdata(mif_dev);
+ 	struct devfreq *devfreq_mif = data->devfreq;
+ 
++	/* N910U r14 TEST BUILD ONLY: drop the pin so the stock path applies */
++	if (r14pin_mif_active) {
++		cancel_delayed_work(&r14pin_mif_release_work);
++		r14pin_mif_active = false;
++		pr_info("R14PIN released mif (reboot)\n");
++	}
++
+ 	devfreq_mif->max_freq = freq;
+ 	mutex_lock(&devfreq_mif->lock);
+ 	update_devfreq(devfreq_mif);
+@@ -328,6 +368,21 @@ extern void exynos5_devfreq_init_thermal(void);
+ extern struct attribute_group devfreq_mif_attr_group;
+ extern int exynos5_devfreq_mif_tmu_notifier(struct notifier_block *nb, unsigned long event,
+ 						void *v);
++/* N910U r14 TEST BUILD ONLY: end of the 120 s pin */
++static void r14pin_mif_release_fn(struct work_struct *work)
++{
++	struct devfreq_data_mif *data = dev_get_drvdata(mif_dev);
++
++	if (!r14pin_mif_active)
++		return;
++	mutex_lock(&data->devfreq->lock);
++	r14pin_mif_active = false;
++	update_devfreq(data->devfreq);
++	mutex_unlock(&data->devfreq->lock);
++	pr_info("R14PIN released mif after %d ms, mif now %lu\n",
++		R14PIN_HOLD_MS, data->devfreq->previous_freq);
++}
++
+ static int exynos5_devfreq_mif_probe(struct platform_device *pdev)
+ {
+ 	int ret = 0;
+@@ -431,6 +486,15 @@ static int exynos5_devfreq_mif_probe(struct platform_device *pdev)
+ #endif
+ 	data->use_dvfs = true;
+ 
++	/* N910U r14 TEST BUILD ONLY: apply the pin now, release it in 120 s */
++	INIT_DELAYED_WORK(&r14pin_mif_release_work, r14pin_mif_release_fn);
++	mutex_lock(&data->devfreq->lock);
++	update_devfreq(data->devfreq);
++	mutex_unlock(&data->devfreq->lock);
++	pr_info("R14PIN mif=543000 int=267000 applied (mif now %lu, hold %d ms)\n",
++		data->devfreq->previous_freq, R14PIN_HOLD_MS);
++	schedule_delayed_work(&r14pin_mif_release_work, msecs_to_jiffies(R14PIN_HOLD_MS));
++
+ 	return ret;
+ err_nb:
+ 	devfreq_remove_device(data->devfreq);
+@@ -476,6 +540,13 @@ static int exynos5_devfreq_mif_remove(struct platform_device *pdev)
+ 
+ static int exynos5_devfreq_mif_suspend(struct device *dev)
+ {
++	/* N910U r14 TEST BUILD ONLY: drop the pin so the stock path applies */
++	if (r14pin_mif_active) {
++		cancel_delayed_work(&r14pin_mif_release_work);
++		r14pin_mif_active = false;
++		pr_info("R14PIN released mif (suspend)\n");
++	}
++
+ 	if (pm_qos_request_active(&exynos5_mif_qos))
+ 		pm_qos_update_request(&exynos5_mif_qos, exynos5_devfreq_mif_profile.initial_freq);
+ 
+@@ -526,8 +597,9 @@ static int exynos5_devfreq_mif_qos_init(void)
+ 	pm_qos_add_request(&boot_mif_qos, PM_QOS_BUS_THROUGHPUT, exynos5433_qos_mif.default_qos);
+ 	pm_qos_add_request(&exynos5_mif_bts_qos, PM_QOS_BUS_THROUGHPUT, exynos5433_qos_mif.default_qos);
+ 
++	/* N910U r14 TEST BUILD ONLY: boot floor 543 MHz for 120 s (stock: initial 825 MHz, 40 s) */
+ 	pm_qos_update_request_timeout(&boot_mif_qos,
+-					exynos5_devfreq_mif_profile.initial_freq, 40000 * 1000);
++					R14PIN_MIF_FREQ, R14PIN_HOLD_MS * 1000);
+ 
+ 	return 0;
+ }
+-- 
+2.47.3
+
