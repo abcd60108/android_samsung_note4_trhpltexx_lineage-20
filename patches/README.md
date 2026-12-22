@@ -8,6 +8,18 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r22 (2026-12-22): diagnostic test build - TEST ONLY (prepared, not built yet)
+
+One kernel change on top of the r21 tree: fix how the R21ALIVE recorder maps its RAM.
+
+| Patch | Tree / local commit | What | Why (log evidence) | Risk |
+|---|---|---|---|---|
+| `kernel/samsung/universal5433/test-only-r22/0001-exynos5433-r22-TEST-ONLY-fix-R21ALIVE-memory-mapping.patch` | kernel `594d21004b3` | Replaces `ioremap(0x26200000, 0x2000)` with a static MT_DEVICE (uncached) mapping made by `iotable_init()` in new `n910u_r22_map_io()`, called from `universal5433_dt_map_io()` (map_io, before mem_init, while memblock can still allocate page tables). Virtual address `S3C_ADDR(0x01800000)` = 0xfd800000, in the gap between the sec_debug aux log mapping (ends at offset 0x01800000) and `S5P_VA_CHIPID` (0x02000000). Same method Samsung sec_log uses for its RAM log buffer. `early_initcall` prints `R21ALIVE: mapped 0x26200000 -> 0xfd800000 (static uncached, size 0x2000)` before the existing `R21ALIVE: recorder started ...` line. Recorder logic, ring, markers, header and `R21ALIVE prev:` printing unchanged | r21 logs: all 11 r21 boots (#40) printed `R21ALIVE: ioremap of 0x26200000 failed`, with `WARNING: at arch/arm/mm/ioremap.c:301` (ARM ioremap refuses System RAM, `pfn_valid`). No record was ever written and no `R21ALIVE prev:` line appeared. sec_log kept its magic (`4d474f4c`) across boots, so DRAM survives the warm reset | Low: only changes how the reserved 8 KiB gap is addressed; uncached like sec_log |
+
+Kept from r21/r20/r19/r18: R21ALIVE recorder (`4fa117f44da`), r20 CPU pin (`d3abe6eb096`), r19 INT/MIF pin (`081eb3eabf1`), touchkeys and LED on, GPS fixes, R17KD, heartbeat R12HB/R12HBT, boot animation on.
+
+Both changed files compiled cleanly as single objects with the r21 kernel build flags (output in /tmp, KERNEL_OBJ untouched). Not built yet: / is below 10 GB free.
+
 ## test-only-r21 (2026-12-21): diagnostic test build - TEST ONLY
 
 One kernel change on top of the r20 tree: a kernel liveness recorder that does not go through logd.

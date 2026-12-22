@@ -1,0 +1,129 @@
+From 594d21004b383469780c6681b70853f975e70a6b Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 22 Dec 2026 13:39:37 +0800
+Subject: [PATCH] exynos5433: r22 TEST ONLY - fix R21ALIVE memory mapping to
+ avoid ARM ioremap pfn_valid failure
+
+r21 mapped the recorder RAM at 0x26200000 with ioremap(), but ARM ioremap refuses System RAM (ioremap.c: WARN_ON(pfn_valid(pfn))), so every r21 boot printed 'R21ALIVE: ioremap of 0x26200000 failed' and the recorder never ran.
+Map it the way Samsung sec_log maps its RAM log buffer: a static MT_DEVICE (uncached) mapping created with iotable_init() from universal5433_dt_map_io(), at virtual address S3C_ADDR(0x01800000) (0xfd800000). early_initcall now prints 'R21ALIVE: mapped 0x26200000 -> 0xfd800000 (static uncached, ...)' before the existing 'recorder started' line.
+Recorder logic, markers, header and printing unchanged. R20CPU, R19INT, R12HB/R12HBT unchanged.
+---
+ arch/arm/mach-exynos/mach-universal5433.c |  4 ++
+ arch/arm/mach-exynos/n910u-r21-alive.c    | 50 +++++++++++++++++++++--
+ 2 files changed, 51 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/mach-exynos/mach-universal5433.c b/arch/arm/mach-exynos/mach-universal5433.c
+index c47d0d21390..cec490e7844 100644
+--- a/arch/arm/mach-exynos/mach-universal5433.c
++++ b/arch/arm/mach-exynos/mach-universal5433.c
+@@ -30,12 +30,16 @@
+ #include <linux/mipi-lli.h>
+ #endif
+ 
++extern void __init n910u_r22_map_io(void);
++
+ static void __init universal5433_dt_map_io(void)
+ {
+ 	exynos_init_io(NULL, 0);
+ #ifdef CONFIG_SEC_DEBUG
+ 	sec_debug_init();
+ #endif
++	/* N910U r22 TEST BUILD ONLY: static uncached mapping for the R21ALIVE RAM */
++	n910u_r22_map_io();
+ }
+ 
+ static void __init universal5433_dt_init_early(void)
+diff --git a/arch/arm/mach-exynos/n910u-r21-alive.c b/arch/arm/mach-exynos/n910u-r21-alive.c
+index 934b8380938..d20be0f09cd 100644
+--- a/arch/arm/mach-exynos/n910u-r21-alive.c
++++ b/arch/arm/mach-exynos/n910u-r21-alive.c
+@@ -40,6 +40,11 @@
+ #include <linux/types.h>
+ #include <linux/spinlock.h>
+ 
++/* r22: static uncached mapping, same method as Samsung sec_log */
++#include <asm/mach/map.h>
++#include <asm/tlbflush.h>
++#include <plat/map-base.h>
++
+ #define R21_PA		0x26200000UL
+ #define R21_SIZE	0x2000UL
+ #define R21_MAGIC	0x52323141	/* "R21A" */
+@@ -50,6 +55,18 @@
+ #define R21_NREC	((R21_SIZE / 4 - R21_HDR_WORDS) / R21_REC_WORDS)
+ #define R21_PRINT_MAX	480
+ 
++/*
++ * r22: r21 mapped the RAM with ioremap(), but ARM ioremap refuses System RAM
++ * (arch/arm/mm/ioremap.c: "if (WARN_ON(pfn_valid(pfn))) return NULL;"), so
++ * every r21 boot printed "R21ALIVE: ioremap of 0x26200000 failed" and the
++ * recorder never ran. Map it the way sec_log maps its RAM buffer: a static
++ * MT_DEVICE (uncached) mapping made with iotable_init() in map_io, which does
++ * not check pfn_valid. Virtual address S3C_ADDR(0x01800000) = 0xfd800000:
++ * between the sec_debug aux log mapping (0x01600000 + 2 MiB) and
++ * S5P_VA_CHIPID (0x02000000), not used by anything else in this kernel.
++ */
++#define R22_VA		((unsigned long)S3C_ADDR(0x01800000))
++
+ /* header word indexes */
+ #define H_MAGIC		0
+ #define H_VERSION	1
+@@ -66,6 +83,7 @@
+ #define R21_MARK_START	3
+ 
+ static void __iomem *r21_base;
++static bool r21_map_called;
+ static struct hrtimer r21_timer;
+ static DEFINE_SPINLOCK(r21_lock);
+ static u32 r21_tick;
+@@ -203,6 +221,28 @@ static enum hrtimer_restart r21_timer_fn(struct hrtimer *t)
+ 	return HRTIMER_RESTART;
+ }
+ 
++/*
++ * r22: called from universal5433_dt_map_io(). iotable_init() must run while
++ * memblock can still allocate page tables, i.e. before mem_init, so it
++ * cannot be done from an initcall.
++ */
++void __init n910u_r22_map_io(void)
++{
++	static struct map_desc r22_iodesc[] __initdata = {
++		{
++			.virtual = R22_VA,
++			.pfn = __phys_to_pfn(R21_PA),
++			.length = R21_SIZE,
++			.type = MT_DEVICE,
++		},
++	};
++
++	iotable_init(r22_iodesc, ARRAY_SIZE(r22_iodesc));
++	flush_tlb_all();
++	r21_base = (void __iomem *)R22_VA;
++	r21_map_called = true;
++}
++
+ static int __init r21_early_init(void)
+ {
+ 	u32 h[R21_HDR_WORDS];
+@@ -210,11 +250,15 @@ static int __init r21_early_init(void)
+ 	int ret;
+ 
+ 	ret = memblock_is_region_reserved(R21_PA, R21_SIZE);
+-	r21_base = ioremap(R21_PA, R21_SIZE);
+-	if (!r21_base) {
+-		pr_info("R21ALIVE: ioremap of 0x%lx failed\n", R21_PA);
++	/* r22: mapped earlier by n910u_r22_map_io() */
++	if (!r21_map_called || !r21_base) {
++		pr_info("R21ALIVE: static mapping of 0x%lx missing (map_io not called)\n",
++			R21_PA);
++		r21_base = NULL;
+ 		return 0;
+ 	}
++	pr_info("R21ALIVE: mapped 0x%lx -> 0x%08lx (static uncached, size 0x%lx)\n",
++		R21_PA, (unsigned long)r21_base, R21_SIZE);
+ 
+ 	if (r21_hdr_ok(h)) {
+ 		memcpy(r21_prev_hdr, h, sizeof(h));
+-- 
+2.47.3
+
