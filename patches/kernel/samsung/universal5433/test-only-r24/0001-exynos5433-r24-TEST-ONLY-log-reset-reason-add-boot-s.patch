@@ -1,0 +1,359 @@
+From 422335b3a173cedf9dee22d1da8617a66698b986 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 22 Dec 2026 20:07:28 +0800
+Subject: [PATCH] exynos5433: r24 TEST ONLY - log reset reason, add boot-stage
+ markers, hold GPU awake until 120 s
+
+TEST ONLY diagnostic/workaround build on top of r23 (1e01851159e).
+
+1. Reset reason (R24RST): at early_initcall read PMU RST_STAT (S5P_VA_PMU +
+   0x0404, static map_io mapping, physical 0x105C0000) and INFORM2/INFORM3
+   (reboot mode written by sec_reboot). Read only. Stored in unused header
+   words 8..11 of the R21ALIVE area (header checksum covers words 0..6 only,
+   version unchanged). Printed as "R24RST: this boot ..." and, on the next
+   boot, "R24RST: previous boot started with ... software_reboot_seen=N".
+   Bit names from Google kernel/exynos resetreason.c and regs-pmu.h.
+
+2. Boot-stage markers: new ring record type 4 ("stage"):
+   1 late_initcall, 2 kernel_init start, 3 just before exec of /init,
+   4 sec_reboot (software restart; also sets software_reboot_seen),
+   5 GPU hold taken, 6 GPU hold released, 7 GPU device not found.
+   Existing brightness/blank/start markers unchanged.
+
+3. Boot workaround (R24GPU): late_initcall takes one runtime PM reference on
+   the Mali platform device 14ac0000.mali (pd-g3d) and releases it at 120 s
+   after kernel start, so the GPU is not runtime-suspended during boot.
+   Logs "R24GPU: GPU held awake ...". Module parameter
+   n910u_r24.gpu_hold=0 disables it.
+---
+ arch/arm/mach-exynos/n910u-r21-alive.c | 192 +++++++++++++++++++++++++
+ drivers/staging/samsung/sec_reboot.c   |   4 +
+ init/main.c                            |   5 +
+ 3 files changed, 201 insertions(+)
+
+diff --git a/arch/arm/mach-exynos/n910u-r21-alive.c b/arch/arm/mach-exynos/n910u-r21-alive.c
+index 50692cb8617..f4f67f86d04 100644
+--- a/arch/arm/mach-exynos/n910u-r21-alive.c
++++ b/arch/arm/mach-exynos/n910u-r21-alive.c
+@@ -42,6 +42,11 @@
+ #include <linux/percpu.h>
+ #include <linux/cpu.h>
+ #include <linux/jiffies.h>
++#include <linux/workqueue.h>
++#include <linux/moduleparam.h>
++#include <mach/regs-pmu.h>
++#include <linux/pm_runtime.h>
++#include <linux/platform_device.h>
+ 
+ /* r22: static uncached mapping, same method as Samsung sec_log */
+ #include <asm/mach/map.h>
+@@ -94,6 +99,31 @@
+ #define R21_MARK_BRIGHT	1
+ #define R21_MARK_BLANK	2
+ #define R21_MARK_START	3
++#define R21_MARK_STAGE	4	/* r24: boot-stage marker, value = stage id */
++
++/*
++ * r24: reset reason. RST_STAT (PMU +0x0404) and INFORM2/3 (PMU +0x0808,
++ * +0x080c; sec_reboot writes the reboot mode to INFORM3) are read through the
++ * static PMU mapping S5P_VA_PMU (map_io, physical 0x105C0000 on Exynos 5433),
++ * which exists before any initcall. Read only; nothing is written or cleared.
++ * Stored in unused header words 8..11 of this boot (header checksum covers
++ * words 0..6 only), printed by the next boot.
++ */
++#define H_RST		8
++#define H_INFORM2	9
++#define H_INFORM3	10
++#define H_RSTFLAGS	11
++#define R24_RSTF_MAGIC	0x52323400	/* "R24" + flags */
++#define R24_RSTF_SWREBOOT 0x1		/* software restart ran in this boot */
++
++/* r24 stage ids */
++#define R24_ST_LATE	1	/* late_initcall */
++#define R24_ST_KINIT	2	/* kernel_init thread started */
++#define R24_ST_RUNINIT	3	/* just before exec of /init */
++#define R24_ST_SWREBOOT	4	/* sec_reboot(): software restart */
++#define R24_ST_GPU_HELD	5	/* G3D runtime PM reference taken */
++#define R24_ST_GPU_REL	6	/* G3D runtime PM reference released */
++#define R24_ST_GPU_NOG3D 7	/* 14ac0000.mali not found */
+ 
+ static void __iomem *r21_base;
+ static bool r21_map_called;
+@@ -108,6 +138,8 @@ static u32 r21_prev_bad;
+ static u32 r21_prev_cpu[R23_NCPU][R23_CPU_WORDS];
+ static DEFINE_PER_CPU(struct hrtimer, r23_cpu_timer);
+ static DEFINE_PER_CPU(u32, r23_cpu_ticks);
++static u32 r24_rst_stat, r24_inform2, r24_inform3;
++static bool r24_rst_read;
+ 
+ static inline u32 r21_rd(unsigned int word)
+ {
+@@ -223,6 +255,75 @@ void n910u_r21_mark_blank(int blank_mode)
+ 	r21_mark(R21_MARK_BLANK, (u32)blank_mode);
+ }
+ 
++/* r24 */
++void n910u_r24_mark_stage(int stage)
++{
++	r21_mark(R21_MARK_STAGE, (u32)stage);
++}
++
++void n910u_r24_mark_reboot(void)
++{
++	unsigned long flags;
++
++	r21_mark(R21_MARK_STAGE, R24_ST_SWREBOOT);
++	if (!r21_active || !r21_base)
++		return;
++	spin_lock_irqsave(&r21_lock, flags);
++	r21_wr(H_RSTFLAGS, r21_rd(H_RSTFLAGS) | R24_RSTF_SWREBOOT);
++	spin_unlock_irqrestore(&r21_lock, flags);
++}
++
++static void __init r24_read_reset_reason(void)
++{
++	r24_rst_stat = __raw_readl(EXYNOS_RST_STAT);
++	r24_inform2 = __raw_readl(EXYNOS_INFORM2);
++	r24_inform3 = __raw_readl(EXYNOS_INFORM3);
++	r24_rst_read = true;
++}
++
++static void r24_store_reset_reason(void)
++{
++	if (!r24_rst_read)
++		return;
++	r21_wr(H_RST, r24_rst_stat);
++	r21_wr(H_INFORM2, r24_inform2);
++	r21_wr(H_INFORM3, r24_inform3);
++	r21_wr(H_RSTFLAGS, R24_RSTF_MAGIC);
++}
++
++/* Bit names: Google kernel/exynos resetreason.c (bits 29, 28, 26, 25, 20, 16,
++ * 1, 0) and this kernel's regs-pmu.h (WDT bits 20, 23, 24, 26, 27). */
++static void r24_print_rst(const char *when, u32 rst, u32 inf2, u32 inf3, u32 flags)
++{
++	char buf[200];
++	int n = 0;
++
++	buf[0] = 0;
++#define R24_ADD(bit, name) do { \
++		if (rst & (1u << (bit))) \
++			n += scnprintf(buf + n, sizeof(buf) - n, "%s%s", n ? "," : "", name); \
++	} while (0)
++	R24_ADD(29, "SWRESET");
++	R24_ADD(28, "WRESET");
++	R24_ADD(27, "A5IS_WDTRESET");
++	R24_ADD(26, "SSS/ISP_WDTRESET");
++	R24_ADD(25, "FSYS_ARM_WDTRESET");
++	R24_ADD(24, "KFC_WDTRESET");
++	R24_ADD(23, "ARM_WDTRESET");
++	R24_ADD(20, "SYS_WDTRESET");
++	R24_ADD(16, "PINRESET");
++	R24_ADD(1, "EAGLE_WRESET1");
++	R24_ADD(0, "EAGLE_WRESET0");
++#undef R24_ADD
++	if ((flags & 0xffffff00) == R24_RSTF_MAGIC)
++		pr_info("R24RST: %s RST_STAT=0x%08x [%s] INFORM2=0x%08x INFORM3=0x%08x software_reboot_seen=%u\n",
++			when, rst, n ? buf : "no known bit", inf2, inf3,
++			flags & R24_RSTF_SWREBOOT ? 1 : 0);
++	else
++		pr_info("R24RST: %s RST_STAT=0x%08x [%s] INFORM2=0x%08x INFORM3=0x%08x (not saved by r24, flags 0x%08x)\n",
++			when, rst, n ? buf : "no known bit", inf2, inf3, flags);
++}
++
+ static enum hrtimer_restart r21_timer_fn(struct hrtimer *t)
+ {
+ 	unsigned long flags;
+@@ -364,7 +465,10 @@ static int __init r21_early_init(void)
+ 
+ 	ret = memblock_is_region_reserved(R21_PA, R21_SIZE);
+ 	/* r22: mapped earlier by n910u_r22_map_io() */
++	r24_read_reset_reason();
+ 	if (!r21_map_called || !r21_base) {
++		pr_info("R24RST: this boot RST_STAT=0x%08x INFORM2=0x%08x INFORM3=0x%08x\n",
++			r24_rst_stat, r24_inform2, r24_inform3);
+ 		pr_info("R21ALIVE: static mapping of 0x%lx missing (map_io not called)\n",
+ 			R21_PA);
+ 		r21_base = NULL;
+@@ -384,6 +488,11 @@ static int __init r21_early_init(void)
+ 			r21_prev[i][3] = r21_rd(w + 3);
+ 		}
+ 		r21_prev_state = 1;
++		/* r24: copy reset info saved by the previous boot before the header is rewritten */
++		r21_prev_hdr[H_RST] = r21_rd(H_RST);
++		r21_prev_hdr[H_INFORM2] = r21_rd(H_INFORM2);
++		r21_prev_hdr[H_INFORM3] = r21_rd(H_INFORM3);
++		r21_prev_hdr[H_RSTFLAGS] = r21_rd(H_RSTFLAGS);
+ 		r21_hdr_write(h[H_BOOT] + 1);
+ 		for (i = 0; i < R23_NCPU; i++) {
+ 			unsigned int w = R23_TABLE_WORD + i * R23_CPU_WORDS;
+@@ -399,6 +508,7 @@ static int __init r21_early_init(void)
+ 		r21_hdr_write(1);
+ 	}
+ 	r21_put(R21_MARK_START, 0);
++	r24_store_reset_reason();
+ 	/* r23: clear the per-CPU table for this boot */
+ 	for (i = R23_TABLE_WORD; i < R21_SIZE / 4; i++)
+ 		r21_wr(i, 0);
+@@ -415,6 +525,7 @@ static int __init r21_early_init(void)
+ 	pr_info("R23CPU: per-CPU timers started, online now %u, table at word %u, version %u\n",
+ 		(unsigned int)num_online_cpus(), (unsigned int)R23_TABLE_WORD,
+ 		(unsigned int)R21_VERSION);
++	r24_print_rst("this boot", r24_rst_stat, r24_inform2, r24_inform3, 0);
+ 	return 0;
+ }
+ early_initcall(r21_early_init);
+@@ -426,6 +537,21 @@ static const char *r21_type_name(u32 t)
+ 	case R21_MARK_BRIGHT:	return "brightness";
+ 	case R21_MARK_BLANK:	return "blank";
+ 	case R21_MARK_START:	return "start";
++	case R21_MARK_STAGE:	return "stage";
++	}
++	return "unknown";
++}
++
++static const char *r24_stage_name(u32 v)
++{
++	switch (v) {
++	case R24_ST_LATE:	return "late_initcall";
++	case R24_ST_KINIT:	return "kernel_init";
++	case R24_ST_RUNINIT:	return "exec /init";
++	case R24_ST_SWREBOOT:	return "software reboot";
++	case R24_ST_GPU_HELD:	return "G3D held awake";
++	case R24_ST_GPU_REL:	return "G3D hold released";
++	case R24_ST_GPU_NOG3D:	return "GPU device not found";
+ 	}
+ 	return "unknown";
+ }
+@@ -449,6 +575,10 @@ static void r21_print_prev(void)
+ 	start = total < R21_NREC ? 0 : next;
+ 	pr_info("R21ALIVE prev: boot counter %u, records written %u, kept %u, period %u ms\n",
+ 		r21_prev_hdr[H_BOOT], total, n, r21_prev_hdr[H_PERIOD]);
++	/* r24: reset reason of the previous boot (read at its start) */
++	r24_print_rst("previous boot started with", r21_prev_hdr[H_RST],
++		      r21_prev_hdr[H_INFORM2], r21_prev_hdr[H_INFORM3],
++		      r21_prev_hdr[H_RSTFLAGS]);
+ 
+ 	/* Pass 1: summary of ticks and markers. */
+ 	for (i = 0; i < n; i++) {
+@@ -502,6 +632,10 @@ static void r21_print_prev(void)
+ 			pr_info("R21ALIVE prev: t=%u.%03u tick=%u cpu=%u online=%u\n",
+ 				a / 1000, a % 1000, b & 0x0fffffff,
+ 				(c >> 16) & 0xf, (c >> 20) & 0xf);
++		else if (type == R21_MARK_STAGE)
++			pr_info("R21ALIVE prev: t=%u.%03u mark stage %u (%s) tick=%u cpu=%u online=%u\n",
++				a / 1000, a % 1000, c & 0xffff, r24_stage_name(c & 0xffff),
++				b & 0x0fffffff, (c >> 16) & 0xf, (c >> 20) & 0xf);
+ 		else
+ 			pr_info("R21ALIVE prev: t=%u.%03u mark %s value=%d tick=%u cpu=%u online=%u\n",
+ 				a / 1000, a % 1000, r21_type_name(type),
+@@ -516,6 +650,64 @@ static int __init r21_late_print(void)
+ {
+ 	if (r21_base)
+ 		r21_print_prev();
++	n910u_r24_mark_stage(R24_ST_LATE);
+ 	return 0;
+ }
+ late_initcall(r21_late_print);
++
++/*
++ * r24 TEST ONLY boot fix: keep the Mali GPU (14ac0000.mali, in the pd-g3d
++ * power domain) from being runtime-suspended until 120 s after kernel start,
++ * then drop the reference. One extra runtime PM usage count on the Mali
++ * platform device: runtime suspend is refused while it is held, and the
++ * Mali driver's own power on/off requests are unchanged otherwise.
++ * Set n910u_r24.gpu_hold=0 on the command line to disable.
++ */
++static bool r24_gpu_hold = true;
++module_param_named(gpu_hold, r24_gpu_hold, bool, 0444);
++static struct device *r24_mali_dev;
++static struct delayed_work r24_gpu_release_work;
++#define R24_GPU_HOLD_MS	120000
++
++static void r24_gpu_release(struct work_struct *work)
++{
++	if (!r24_mali_dev)
++		return;
++	pm_runtime_put_sync(r24_mali_dev);
++	put_device(r24_mali_dev);
++	r24_mali_dev = NULL;
++	n910u_r24_mark_stage(R24_ST_GPU_REL);
++	pr_info("R24GPU: GPU hold released at %u ms\n",
++		(u32)ktime_to_ms(ktime_get_boottime()));
++}
++
++static int __init r24_gpu_hold_init(void)
++{
++	struct device *dev;
++	int usage, status, ret;
++	u32 now = (u32)ktime_to_ms(ktime_get_boottime());
++
++	if (!r24_gpu_hold) {
++		pr_info("R24GPU: gpu_hold=0, GPU runtime PM unchanged\n");
++		return 0;
++	}
++	dev = bus_find_device_by_name(&platform_bus_type, NULL, "14ac0000.mali");
++	if (!dev) {
++		n910u_r24_mark_stage(R24_ST_GPU_NOG3D);
++		pr_info("R24GPU: 14ac0000.mali not found, nothing held\n");
++		return 0;
++	}
++	r24_mali_dev = dev;
++	usage = atomic_read(&dev->power.usage_count);
++	status = dev->power.runtime_status;
++	ret = pm_runtime_get_sync(dev);
++	n910u_r24_mark_stage(R24_ST_GPU_HELD);
++	pr_info("R24GPU: GPU held awake from %u ms until %d ms: usage before %d, runtime status before %d (0 active, 2 suspended), get_sync ret %d, usage now %d, status now %d\n",
++		now, R24_GPU_HOLD_MS, usage, status, ret,
++		atomic_read(&dev->power.usage_count), dev->power.runtime_status);
++	INIT_DELAYED_WORK(&r24_gpu_release_work, r24_gpu_release);
++	schedule_delayed_work(&r24_gpu_release_work,
++			      msecs_to_jiffies(now < R24_GPU_HOLD_MS ? R24_GPU_HOLD_MS - now : 1000));
++	return 0;
++}
++late_initcall(r24_gpu_hold_init);
+diff --git a/drivers/staging/samsung/sec_reboot.c b/drivers/staging/samsung/sec_reboot.c
+index b84187b1db1..5ffb3ef0479 100644
+--- a/drivers/staging/samsung/sec_reboot.c
++++ b/drivers/staging/samsung/sec_reboot.c
+@@ -121,8 +121,12 @@ static void sec_power_off(void)
+ #define REBOOT_SET_SWSEL	0x000e0000
+ #define REBOOT_SET_SUD		0x000f0000
+ 
++/* N910U r24 TEST ONLY: record software restart in the R21ALIVE ring */
++extern void n910u_r24_mark_reboot(void);
++
+ static void sec_reboot(char str, const char *cmd)
+ {
++	n910u_r24_mark_reboot();
+ 	local_irq_disable();
+ 
+ 	pr_emerg("%s (%d, %s)\n", __func__, str, cmd ? cmd : "(null)");
+diff --git a/init/main.c b/init/main.c
+index 419c72433dd..a6c312c84cd 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -906,8 +906,12 @@ extern void gpio_dvs_check_initgpio(void);
+ 
+ static noinline void __init kernel_init_freeable(void);
+ 
++/* N910U r24 TEST ONLY: boot-stage markers in the R21ALIVE ring */
++extern void n910u_r24_mark_stage(int stage);
++
+ static int __ref kernel_init(void *unused)
+ {
++	n910u_r24_mark_stage(2);	/* kernel_init */
+ 	kernel_init_freeable();
+ #ifdef CONFIG_SEC_GPIO_DVS
+ 	/************************ Caution !!! ****************************/
+@@ -929,6 +933,7 @@ static int __ref kernel_init(void *unused)
+ 
+ 	flush_delayed_fput();
+ 
++	n910u_r24_mark_stage(3);	/* exec /init */
+ 	if (ramdisk_execute_command) {
+ 		if (!run_init_process(ramdisk_execute_command))
+ 			return 0;
+-- 
+2.47.3
+

@@ -8,6 +8,16 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r24 (2026-12-22, r4 build): diagnostic + boot workaround test build - TEST ONLY
+
+One kernel commit on top of the r23 tree (1e01851159e), containing the three items the user asked for.
+
+| Patch | Tree / local commit | What | Why (log evidence) | Risk |
+|---|---|---|---|---|
+| kernel/samsung/universal5433/test-only-r24/0001-exynos5433-r24-TEST-ONLY-log-reset-reason-add-boot-s.patch | kernel 422335b3a17 | (1) R24RST: at early_initcall read PMU RST_STAT (S5P_VA_PMU + 0x0404, static map_io mapping, physical 0x105C0000 on Exynos 5433) and INFORM2/INFORM3 (sec_reboot writes the reboot mode to INFORM3). Read only. Saved in unused R21ALIVE header words 8..11 and printed this boot and, for the previous boot, next boot. (2) Boot-stage markers, new ring record type 4: 1 late_initcall, 2 kernel_init, 3 before exec of /init, 4 software restart (sec_reboot), 5/6 GPU hold taken/released, 7 GPU device not found. (3) R24GPU: late_initcall takes one runtime PM reference on the Mali device 14ac0000.mali (pd-g3d) until 120 s after kernel start. n910u_r24.gpu_hold=0 disables it. | The r23 logs show the previous r23 boot stopped at about 2.72 s with all 8 CPUs within 50 ms, before logd starts, and boot counter 6 while only one r23 boot is persisted. The ~21 s freeze follows screen-on (brightness 186) by 0.16-0.87 s in r19-r23. The GPU power domain cycles at runtime (pd-g3d power on/off latency warnings at 6-11 s); GPU power was never held in r14-r23. No LPD feature exists in this DECON driver (PSR mode 2 = MIPI command mode). | Low: read-only register reads, a few marker writes, one extra runtime PM usage count for 120 s (more GPU power use during boot only). |
+
+Kept from r23/r22/r21/r20/r19/r18: per-CPU liveness table (R23CPU), r22 static uncached mapping, R21ALIVE ring and markers, r20 CPU pin, r19 INT/MIF pin, touchkeys and LED on, GPS fixes, R17KD, heartbeat R12HB/R12HBT, boot animation on.
+
 ## test-only-r23 (2026-12-22): diagnostic test build - TEST ONLY (prepared)
 
 One kernel change on top of the r22 tree: per-CPU liveness progress in the R21ALIVE RAM area.
