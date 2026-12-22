@@ -1,0 +1,375 @@
+From eeb9af1dc86134e224731f544b03a85e51f4bc0d Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 23 Dec 2026 00:22:20 +0800
+Subject: [PATCH] exynos5433: r27 TEST ONLY - kernel-forced SELinux permissive,
+ R27ABT external-abort recorder
+
+TEST ONLY build on top of r26 (88d83e90368).
+
+1. CONFIG_SECURITY_SELINUX_PERMISSIVE=y: enforcing= boot param ignored (selinux_enforcing stays 0), and sel_write_enforce() forces new_value 0, so init writing 1 to /sys/fs/selinux/enforce cannot enable enforcing. Adds R27SEL: boot line and 'R27SEL: blocked enforce=...' log; the write still returns count.
+2. R27ABT: do_DataAbort() records external aborts (FS 0x16 imprecise external abort, 0x08/0x0a/0x0c/0x0e precise external aborts) for any task and kernel mode: count, pid, comm[0..3], fsr, fs, far, pc, lr, cpsr, cpu, user/kernel mode, ms. 12-word block at word 1812 inside the same 8 KiB area (version 5, ring 452 -> 449 records), archived in prev_long (v3, tail 28 -> 25). First imprecise external abort is kept over later non-imprecise external aborts. Printed as R27ABT: prev / prev_long.
+3. Power/clock: no change. CONFIG_EXYNOS5433_ASV_NEON_WORKAROUND adds +25 mV (stability), so disabling it to match the reference is not safe. CONFIG_EXYNOS_IDLE_CLOCK_DOWN only acts around cpuidle/suspend clock gating and has no evidenced link to the abort. The unused-power-domain poweroff that previously caused FSR 0x1406 is already skipped (4264329b50d).
+Keeps R24RST, R21ALIVE + prev_long, R23CPU, R26FAULT, PID 1 stages 8..13.
+---
+ arch/arm/configs/lineage_trhpltexx_defconfig |   2 +-
+ arch/arm/mach-exynos/n910u-r21-alive.c       | 147 +++++++++++++++++--
+ arch/arm/mm/fault.c                          |   8 +
+ security/selinux/hooks.c                     |   6 +
+ security/selinux/selinuxfs.c                 |   4 +
+ 5 files changed, 155 insertions(+), 12 deletions(-)
+
+diff --git a/arch/arm/configs/lineage_trhpltexx_defconfig b/arch/arm/configs/lineage_trhpltexx_defconfig
+index fd61c3a2a36..bd2d884bf07 100644
+--- a/arch/arm/configs/lineage_trhpltexx_defconfig
++++ b/arch/arm/configs/lineage_trhpltexx_defconfig
+@@ -4829,4 +4829,4 @@ CONFIG_NET_CLS_CGROUP=y
+ CONFIG_ANDROID_TREBLE_SPOOF_KERNEL_VERSION=y
+ CONFIG_ANDROID_TREBLE_BYPASS_KERNEL_VERSION_CHECKS=y
+ CONFIG_ANDROID_TREBLE_SPOOF_KERNEL_VERSION_PREFIX="4.9.337"
+-# CONFIG_SECURITY_SELINUX_PERMISSIVE is not set
++CONFIG_SECURITY_SELINUX_PERMISSIVE=y
+diff --git a/arch/arm/mach-exynos/n910u-r21-alive.c b/arch/arm/mach-exynos/n910u-r21-alive.c
+index 5768aa1f40a..e37a7625ab2 100644
+--- a/arch/arm/mach-exynos/n910u-r21-alive.c
++++ b/arch/arm/mach-exynos/n910u-r21-alive.c
+@@ -59,7 +59,7 @@
+ #define R21_SIZE	0x2000UL
+ #define R21_WORDS	(R21_SIZE / 4)		/* 2048 words */
+ #define R21_MAGIC	0x52323141		/* "R21A" */
+-#define R21_VERSION	4			/* r26: R26FAULT added */
++#define R21_VERSION	5			/* r27: R27ABT added */
+ #define R21_PERIOD_MS	50
+ #define R21_HDR_WORDS	16
+ #define R21_REC_WORDS	4
+@@ -68,6 +68,22 @@
+ #define R23_NCPU	8
+ #define R23_CPU_WORDS	4
+ 
++/* r27: data abort record for any task / kernel mode (12 words) */
++#define R27_ABT_MAGIC		0x52323741	/* "R27A" */
++#define R27_ABT_WORDS		12
++#define A_MAGIC		0
++#define A_COUNT		1
++#define A_PID		2
++#define A_COMM		3	/* first 4 chars of comm, packed */
++#define A_FSR		4
++#define A_FAR		5
++#define A_PC		6
++#define A_LR		7
++#define A_CPSR		8
++#define A_INFO		9	/* cpu bits 0..3, user_mode bit 4, fs bits 8..15, imprecise bit 16 */
++#define A_MS		10
++#define A_SUM		11
++
+ /* r26: PID 1 fault / exit / panic context block (16 words) */
+ #define R26_FAULT_MAGIC		0x52323646	/* "R26F" */
+ #define R26_FAULT_WORDS		16
+@@ -93,18 +109,20 @@
+ 
+ /* r25/r26: prev_long archive at the end of the 8 KiB region (176 words) */
+ #define R25_LONG_MAGIC		0x5232354c	/* "R25L" */
+-#define R25_LONG_VERSION	2
++#define R25_LONG_VERSION	3
+ #define R25_LONG_HDR_WORDS	16
+-#define R25_LONG_NREC		28
++#define R25_LONG_NREC		25
+ #define R25_LONG_WORDS		(R25_LONG_HDR_WORDS + R23_NCPU * R23_CPU_WORDS + \
+-				 R26_FAULT_WORDS + R25_LONG_NREC * R21_REC_WORDS)
++				 R26_FAULT_WORDS + R27_ABT_WORDS + \
++				 R25_LONG_NREC * R21_REC_WORDS)
+ #define R25_LONG_WORD		(R21_WORDS - R25_LONG_WORDS)	/* 1872 */
+ #define R25_LONG_MIN_MS		5000
+ 
+ #define R23_TABLE_WORD		(R25_LONG_WORD - R23_NCPU * R23_CPU_WORDS) /* 1840 */
+ #define R26_FAULT_WORD		(R23_TABLE_WORD - R26_FAULT_WORDS) /* 1824 */
+-#define R21_NREC		((R26_FAULT_WORD - R21_HDR_WORDS) / R21_REC_WORDS) /* 452 */
+-#define R21_PRINT_MAX		452
++#define R27_ABT_WORD		(R26_FAULT_WORD - R27_ABT_WORDS) /* 1812 */
++#define R21_NREC		((R27_ABT_WORD - R21_HDR_WORDS) / R21_REC_WORDS) /* 449 */
++#define R21_PRINT_MAX		449
+ 
+ /* Static uncached mapping VA (between sec_debug aux log and S5P_VA_CHIPID) */
+ #define R22_VA		((unsigned long)S3C_ADDR(0x01800000))
+@@ -179,12 +197,14 @@ static int r21_prev_state;	/* 0 none/invalid, 1 valid, -1 bad checksum */
+ static u32 r21_prev_bad;
+ static u32 r21_prev_cpu[R23_NCPU][R23_CPU_WORDS];
+ static u32 r26_prev_fault[R26_FAULT_WORDS];
++static u32 r27_prev_abt[R27_ABT_WORDS];
+ 
+ /* Archived last long boot (>= 5000 ms) snapshot */
+ static bool r25_long_valid;
+ static u32 r25_long_hdr[R25_LONG_HDR_WORDS];
+ static u32 r25_long_cpu[R23_NCPU][R23_CPU_WORDS];
+ static u32 r25_long_fault[R26_FAULT_WORDS];
++static u32 r25_long_abt[R27_ABT_WORDS];
+ static u32 r25_long_rec[R25_LONG_NREC][R21_REC_WORDS];
+ 
+ static DEFINE_PER_CPU(struct hrtimer, r23_cpu_timer);
+@@ -238,9 +258,20 @@ static u32 r26_fault_sum(const u32 *f)
+ 	return s;
+ }
+ 
++static u32 r27_abt_sum(const u32 *a)
++{
++	u32 s = 0x52323741U;
++	unsigned int i;
++
++	for (i = 0; i < A_SUM; i++)
++		s = (s << 5) + s + a[i];
++	return s;
++}
++
+ static u32 r25_long_sum(const u32 *hdr,
+ 			const u32 cpu[R23_NCPU][R23_CPU_WORDS],
+ 			const u32 fault[R26_FAULT_WORDS],
++			const u32 abt[R27_ABT_WORDS],
+ 			const u32 rec[R25_LONG_NREC][R21_REC_WORDS],
+ 			u32 nrec)
+ {
+@@ -254,6 +285,8 @@ static u32 r25_long_sum(const u32 *hdr,
+ 			s = (s << 5) + s + cpu[i][j];
+ 	for (i = 0; i < R26_FAULT_WORDS; i++)
+ 		s = (s << 5) + s + fault[i];
++	for (i = 0; i < R27_ABT_WORDS; i++)
++		s = (s << 5) + s + abt[i];
+ 	if (nrec > R25_LONG_NREC)
+ 		nrec = R25_LONG_NREC;
+ 	for (i = 0; i < nrec; i++)
+@@ -315,12 +348,15 @@ static bool __init r25_long_load_from_ram(void)
+ 	}
+ 	for (i = 0; i < R26_FAULT_WORDS; i++)
+ 		r25_long_fault[i] = r21_rd(w++);
++	for (i = 0; i < R27_ABT_WORDS; i++)
++		r25_long_abt[i] = r21_rd(w++);
+ 	for (i = 0; i < R25_LONG_NREC; i++) {
+ 		for (j = 0; j < R21_REC_WORDS; j++)
+ 			r25_long_rec[i][j] = (i < nrec) ? r21_rd(w++) : 0;
+ 	}
+ 	if (r25_long_hdr[PL_SUM] !=
+-	    r25_long_sum(r25_long_hdr, r25_long_cpu, r25_long_fault, r25_long_rec, nrec))
++	    r25_long_sum(r25_long_hdr, r25_long_cpu, r25_long_fault, r25_long_abt,
++			 r25_long_rec, nrec))
+ 		return false;
+ 	return true;
+ }
+@@ -340,6 +376,8 @@ static void __init r25_long_store_to_ram(void)
+ 			r21_wr(w++, r25_long_cpu[i][j]);
+ 	for (i = 0; i < R26_FAULT_WORDS; i++)
+ 		r21_wr(w++, r25_long_fault[i]);
++	for (i = 0; i < R27_ABT_WORDS; i++)
++		r21_wr(w++, r25_long_abt[i]);
+ 	for (i = 0; i < R25_LONG_NREC; i++)
+ 		for (j = 0; j < R21_REC_WORDS; j++)
+ 			r21_wr(w++, r25_long_rec[i][j]);
+@@ -400,6 +438,7 @@ static void __init r25_maybe_archive_prev(void)
+ 	memset(r25_long_rec, 0, sizeof(r25_long_rec));
+ 	memcpy(r25_long_cpu, r21_prev_cpu, sizeof(r25_long_cpu));
+ 	memcpy(r25_long_fault, r26_prev_fault, sizeof(r25_long_fault));
++	memcpy(r25_long_abt, r27_prev_abt, sizeof(r25_long_abt));
+ 
+ 	keep = n < R25_LONG_NREC ? n : R25_LONG_NREC;
+ 	rec_start = (start + (n - keep)) % R21_NREC;
+@@ -428,7 +467,8 @@ static void __init r25_maybe_archive_prev(void)
+ 	r25_long_hdr[PL_STAGEMASK] = stage_mask;
+ 	r25_long_hdr[PL_LASTSTAGE] = last_stage;
+ 	r25_long_hdr[PL_SUM] = r25_long_sum(r25_long_hdr, r25_long_cpu,
+-					    r25_long_fault, r25_long_rec, keep);
++					    r25_long_fault, r25_long_abt,
++					    r25_long_rec, keep);
+ 	r25_long_valid = true;
+ 	r25_long_store_to_ram();
+ }
+@@ -659,6 +699,59 @@ void n910u_r26_mark_panic(void)
+ 	r26_fault_write_locked(f);
+ }
+ 
++/* r27 TEST ONLY: record data aborts (any task, user or kernel mode), lockless */
++void n910u_r27_record_abort(unsigned long addr, unsigned int fsr,
++			    struct pt_regs *regs)
++{
++	u32 a[R27_ABT_WORDS];
++	unsigned int i, fs;
++	u32 cnt = 0;
++	const char *comm;
++
++	if (!r21_base || !regs)
++		return;
++	fs = ((fsr & 0xf) | ((fsr & (1u << 10)) >> 6)) & 0xff;
++	/* Only external aborts: imprecise external abort (0x16) and precise
++	 * external aborts (0x08/0x0a non-linefetch, 0x0c/0x0e on translation).
++	 * Ordinary translation/permission faults and demand paging are ignored. */
++	if (!(fs == 0x16 || fs == 0x08 || fs == 0x0a || fs == 0x0c || fs == 0x0e))
++		return;
++	for (i = 0; i < R27_ABT_WORDS; i++)
++		a[i] = r21_rd(R27_ABT_WORD + i);
++	if (a[A_MAGIC] == R27_ABT_MAGIC && a[A_SUM] == r27_abt_sum(a)) {
++		cnt = a[A_COUNT];
++		/* keep the first imprecise external abort (FS 0x16) if present */
++		if (((a[A_INFO] >> 8) & 0xff) == 0x16 && fs != 0x16) {
++			a[A_COUNT] = cnt + 1;
++			a[A_SUM] = r27_abt_sum(a);
++			r21_wr(R27_ABT_WORD + A_COUNT, a[A_COUNT]);
++			r21_wr(R27_ABT_WORD + A_SUM, a[A_SUM]);
++			return;
++		}
++	}
++	memset(a, 0, sizeof(a));
++	comm = current ? current->comm : "?";
++	a[A_MAGIC] = R27_ABT_MAGIC;
++	a[A_COUNT] = cnt + 1;
++	a[A_PID] = current ? (u32)current->pid : 0xffffffffU;
++	a[A_COMM] = (u32)(u8)comm[0] | ((u32)(u8)comm[1] << 8) |
++		    ((u32)(u8)comm[2] << 16) | ((u32)(u8)comm[3] << 24);
++	a[A_FSR] = fsr;
++	a[A_FAR] = (u32)addr;
++	a[A_PC] = (u32)regs->ARM_pc;
++	a[A_LR] = (u32)regs->ARM_lr;
++	a[A_CPSR] = (u32)regs->ARM_cpsr;
++	a[A_INFO] = ((u32)raw_smp_processor_id() & 0xf) |
++		    (user_mode(regs) ? (1u << 4) : 0) |
++		    (fs << 8) | (fs == 0x16 ? (1u << 16) : 0);
++	a[A_MS] = (u32)ktime_to_ms(ktime_get_boottime());
++	a[A_SUM] = r27_abt_sum(a);
++	r21_wr(R27_ABT_WORD + A_MAGIC, 0);
++	for (i = 1; i < R27_ABT_WORDS; i++)
++		r21_wr(R27_ABT_WORD + i, a[i]);
++	r21_wr(R27_ABT_WORD + A_MAGIC, a[A_MAGIC]);
++}
++
+ static void __init r24_read_reset_reason(void)
+ {
+ 	r24_rst_stat = __raw_readl(EXYNOS_RST_STAT);
+@@ -835,7 +928,8 @@ static int __init r21_early_init(void)
+ 	unsigned int i;
+ 	int ret;
+ 
+-	BUILD_BUG_ON(R21_HDR_WORDS + R21_NREC * R21_REC_WORDS > R26_FAULT_WORD);
++	BUILD_BUG_ON(R21_HDR_WORDS + R21_NREC * R21_REC_WORDS > R27_ABT_WORD);
++	BUILD_BUG_ON(R27_ABT_WORD + R27_ABT_WORDS > R26_FAULT_WORD);
+ 	BUILD_BUG_ON(R26_FAULT_WORD + R26_FAULT_WORDS > R23_TABLE_WORD);
+ 	BUILD_BUG_ON(R23_TABLE_WORD + R23_NCPU * R23_CPU_WORDS > R25_LONG_WORD);
+ 	BUILD_BUG_ON(R25_LONG_WORD + R25_LONG_WORDS > R21_WORDS);
+@@ -873,6 +967,8 @@ static int __init r21_early_init(void)
+ 		r21_prev_hdr[H_RSTFLAGS] = r21_rd(H_RSTFLAGS);
+ 		for (i = 0; i < R26_FAULT_WORDS; i++)
+ 			r26_prev_fault[i] = r21_rd(R26_FAULT_WORD + i);
++		for (i = 0; i < R27_ABT_WORDS; i++)
++			r27_prev_abt[i] = r21_rd(R27_ABT_WORD + i);
+ 		for (i = 0; i < R23_NCPU; i++) {
+ 			unsigned int w = R23_TABLE_WORD + i * R23_CPU_WORDS;
+ 
+@@ -891,8 +987,8 @@ static int __init r21_early_init(void)
+ 	}
+ 	r21_put(R21_MARK_START, 0);
+ 	r24_store_reset_reason();
+-	/* r23/r26: clear ONLY active R26FAULT + per-CPU table (do NOT touch prev_long!) */
+-	for (i = R26_FAULT_WORD; i < R25_LONG_WORD; i++)
++	/* r23/r27: clear ONLY active R27ABT + R26FAULT + per-CPU table (not prev_long!) */
++	for (i = R27_ABT_WORD; i < R25_LONG_WORD; i++)
+ 		r21_wr(i, 0);
+ 
+ 	hrtimer_init(&r21_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+@@ -980,6 +1076,33 @@ static void r26_print_fault(const char *tag, const u32 f[R26_FAULT_WORDS])
+ 		f[F_FAULT_MS], f[F_PANIC_MS], (int)f[F_PANIC_CPU]);
+ }
+ 
++static void r27_print_abt(const char *tag, const u32 a[R27_ABT_WORDS])
++{
++	char comm[5];
++
++	if (a[A_MAGIC] != R27_ABT_MAGIC || a[A_SUM] != r27_abt_sum(a)) {
++		pr_info("R27ABT: %s none\n", tag);
++		return;
++	}
++	comm[0] = a[A_COMM] & 0xff;
++	comm[1] = (a[A_COMM] >> 8) & 0xff;
++	comm[2] = (a[A_COMM] >> 16) & 0xff;
++	comm[3] = (a[A_COMM] >> 24) & 0xff;
++	comm[4] = 0;
++	{
++		int k;
++
++		for (k = 0; k < 4; k++)
++			if (comm[k] && (comm[k] < 0x20 || comm[k] > 0x7e))
++				comm[k] = '?';
++	}
++	pr_info("R27ABT: %s count=%u pid=%d comm=%s fsr=0x%08x fs=0x%02x far=0x%08x pc=0x%08x lr=0x%08x cpsr=0x%08x cpu=%u mode=%s imprecise_ext=%u ms=%u\n",
++		tag, a[A_COUNT], (int)a[A_PID], comm, a[A_FSR],
++		(a[A_INFO] >> 8) & 0xff, a[A_FAR], a[A_PC], a[A_LR], a[A_CPSR],
++		a[A_INFO] & 0xf, (a[A_INFO] & (1u << 4)) ? "user" : "kernel",
++		(a[A_INFO] >> 16) & 1, a[A_MS]);
++}
++
+ static void r21_print_cpu_table(const char *tag,
+ 				const u32 cpu_tbl[R23_NCPU][R23_CPU_WORDS])
+ {
+@@ -1041,6 +1164,7 @@ static void r21_print_prev(void)
+ 		last_tick, last_tick_ms, bad);
+ 
+ 	r26_print_fault("prev", r26_prev_fault);
++	r27_print_abt("prev", r27_prev_abt);
+ 	r21_print_cpu_table("prev", r21_prev_cpu);
+ 
+ 	if (n > R21_PRINT_MAX) {
+@@ -1083,6 +1207,7 @@ static void r25_print_prev_long(void)
+ 		      r25_long_hdr[PL_INFORM2], r25_long_hdr[PL_INFORM3],
+ 		      r25_long_hdr[PL_RSTFLAGS]);
+ 	r26_print_fault("prev_long", r25_long_fault);
++	r27_print_abt("prev_long", r25_long_abt);
+ 	r21_print_cpu_table("prev_long", r25_long_cpu);
+ 
+ 	for (i = 0; i < nrec; i++) {
+diff --git a/arch/arm/mm/fault.c b/arch/arm/mm/fault.c
+index b4633631a8f..4b540701c55 100644
+--- a/arch/arm/mm/fault.c
++++ b/arch/arm/mm/fault.c
+@@ -699,6 +699,14 @@ do_DataAbort(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
+ 	const struct fsr_info *inf = fsr_info + fsr_fs(fsr);
+ 	struct siginfo info;
+ 
++	/* N910U r27 TEST ONLY: record external aborts in the R21ALIVE RAM area */
++	{
++		extern void n910u_r27_record_abort(unsigned long addr,
++						   unsigned int fsr,
++						   struct pt_regs *regs);
++		n910u_r27_record_abort(addr, fsr, regs);
++	}
++
+ /*Lets check whether Abort come from Cred Area */
+ #ifdef CONFIG_TIMA_RKP_RO_CRED
+ 	if (tima_ro_page(addr)) {
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index c14e3a6c997..d7aadd19491 100644
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -6784,6 +6784,12 @@ static __init int selinux_init(void)
+ 
+ 	if (register_security(&selinux_ops))
+ 		panic("SELinux: Unable to register with kernel.\n");
++#ifdef CONFIG_SECURITY_SELINUX_PERMISSIVE
++	/* N910U r27 TEST ONLY */
++	selinux_enforcing = 0;
++	printk(KERN_INFO "R27SEL: kernel-forced SELinux permissive active (enforcing=%d)\n",
++	       selinux_enforcing);
++#endif
+ 	if (selinux_enforcing)
+ 		printk(KERN_DEBUG "SELinux:  Starting in enforcing mode\n");
+ 	else
+diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
+index 7d0068e058b..119e0f82571 100644
+--- a/security/selinux/selinuxfs.c
++++ b/security/selinux/selinuxfs.c
+@@ -173,6 +173,10 @@ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
+ 		goto out;
+ 
+ #ifdef CONFIG_SECURITY_SELINUX_PERMISSIVE
++	/* N910U r27 TEST ONLY: never allow enforcing; report success to init */
++	if (new_value)
++		pr_info("R27SEL: blocked enforce=%d, keeping permissive (pid %d %s)\n",
++			new_value, current->pid, current->comm);
+ 	new_value = 0;
+ 		length = task_has_security(current, SECURITY__SETENFORCE);
+ 		audit_log(current->audit_context, GFP_KERNEL, AUDIT_MAC_STATUS,
+-- 
+2.47.3
+
