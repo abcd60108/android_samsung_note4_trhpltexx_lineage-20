@@ -8,6 +8,14 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r28 (2026-12-23, r2-permissive build): disable big-core C2/CPD/idle-clock-down + live R28ABT log - TEST ONLY
+
+On top of the r27 tree (eeb9af1dc86). Keeps R27SEL (kernel-forced SELinux permissive), BPF_JIT disabled, R24RST, R21ALIVE + prev_long, R23CPU, R26FAULT, R27ABT, and PID 1 early-init stage markers 8..13. Remove before release.
+
+| Patch | Commit | What it does | Why | Risk |
+|---|---|---|---|---|
+| kernel/samsung/universal5433/test-only-r28/0001-exynos5433-r28-TEST-ONLY-disable-big-core-C2-CPD-idl.patch | kernel 214546620b9 | (1) Disables `CONFIG_EXYNOS_IDLE_CLOCK_DOWN` in `lineage_trhpltexx_defconfig` (aligns with confirmed-booting `meronmert1` LOS20 kernel; stops writing `EXYNOS5430_USE_L2QACTIVE` to `EGL_PWR_CTRL`/`KFC_PWR_CTRL`, which r10's userspace `enable_mask=0` did not disable). (2) Disables `CONFIG_EXYNOS_CLUSTER_POWER_DOWN` (stops big-cluster L2/CCI-400 `L2_CCI_OFF` power-down via `SMC_CMD_SHUTDOWN`, moving `L2_OFF`/`L2_CCI_OFF`/`CMU_OFF`/`MIF_LIMIT` defines outside `#ifdef CONFIG_EXYNOS_CLUSTER_POWER_DOWN` so `cpuidle-exynos5433.c` compiles cleanly). (3) In `cpuidle-exynos5433.c` `exynos_enter_c2()`, forces Cortex-A57 big cores (`cpuid & 0x4`, CPUs 4-7) to fall back to WFI (`C1`) instead of entering C2 core power-down / `SMC_CMD_SHUTDOWN`; logs `R28IDLE: big-core C2 power-down disabled, CPD=0, idle_clock_down=0` at `exynos_init_cpuidle()`. (4) Adds live `KERN_ALERT "R28ABT: live ..."` logging in `n910u_r27_record_abort()` (first 8 external aborts) so surviving external aborts identify pid/comm/pc/lr/cpu/mode directly in kmsg. | r27 logs proved SELinux enforcing is NOT the cause of the phase 550 freeze (first-boot dexopt shifted phase 500/520/550 by ~14 s and the freeze moved with phase 550 to 35.777 s), and showed 5 of 5 captured `FSR=0x1406` imprecise external aborts across r25/r26/r27 occurred exclusively on Cortex-A57 big cores (CPUs 4-7), 0 on little cores (CPUs 0-3), starting ~0.6-1.2 s after `exynos_init_cpuidle()` arms big-core C2/CPD/idle-clock-down (`dm_cpu_hotplug` is already disabled in `init.universal5433.rc`). | Low: big cores remain in safe WFI (C1) instead of SMC power-gating (slightly higher idle power, zero functional loss); little cores still use C2/C3; live `R28ABT` is capped at 8 lines. |
+
 ## test-only-r27 (2026-12-23, permissive build): kernel-forced SELinux permissive + R27ABT external-abort recorder - TEST ONLY
 
 On top of the r26 tree (88d83e90368). Keeps R24RST, R21ALIVE + prev_long, R23CPU, R26FAULT, BPF_JIT disabled, and PID 1 early-init stage markers 8..13. Remove before release.
