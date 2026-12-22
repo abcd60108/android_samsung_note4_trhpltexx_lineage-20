@@ -8,6 +8,16 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r23 (2026-12-22): diagnostic test build - TEST ONLY (prepared)
+
+One kernel change on top of the r22 tree: per-CPU liveness progress in the R21ALIVE RAM area.
+
+| Patch | Tree / local commit | What | Why (log evidence) | Risk |
+|---|---|---|---|---|
+| `kernel/samsung/universal5433/test-only-r23/0001-exynos5433-r23-TEST-ONLY-add-per-CPU-liveness-progress-to-R21ALIVE.patch` | kernel `1e01851159e` | Adds a per-CPU table at the end of the same 8 KiB static uncached area (0x26200000 -> 0xfd800000): 8 CPUs x 4 words (tick count, last boottime ms, jiffies + online CPUs, checksum). Each online CPU updates only its own slot every 50 ms from its own pinned hrtimer in hard-IRQ context. Timers start on CPUs already online at early_initcall and on later CPUs from CPU_STARTING; cancelled on CPU_DYING. Header version 2; ring 508 -> 500 records. Boot prints `R23CPU: per-CPU timers started ...`; next boot prints `R21ALIVE prev cpuN: ticks=... last_ms=... last=s.ms jiffies=... online=... checksum ok` (or `never ran`) for cpu0..cpu7 after `last valid tick` | r22: recorder worked; boot 17 log stopped at 21.397 s, last ring tick at 21.670 s (+0.273 s), all ticks on cpu0. Cannot tell whether all CPUs stopped, only CPU 0 stopped taking interrupts, or the SoC reset | Low: same reserved RAM and mapping; per-CPU slots written without locks; extra 8 hrtimers at 50 ms |
+
+Kept from r22/r21/r20/r19/r18: r22 static uncached mapping (`594d21004b3`), R21ALIVE ring and markers, r20 CPU pin, r19 INT/MIF pin, touchkeys and LED on, GPS fixes, R17KD, heartbeat R12HB/R12HBT, boot animation on.
+
 ## test-only-r22 (2026-12-22): diagnostic test build - TEST ONLY (prepared, not built yet)
 
 One kernel change on top of the r21 tree: fix how the R21ALIVE recorder maps its RAM.

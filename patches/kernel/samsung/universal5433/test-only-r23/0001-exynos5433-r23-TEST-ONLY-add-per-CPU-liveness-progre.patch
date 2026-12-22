@@ -1,0 +1,225 @@
+From 1e01851159ea15d5cf1f1ef67545b777c4d806d2 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 22 Dec 2026 15:51:10 +0800
+Subject: [PATCH] exynos5433: r23 TEST ONLY - add per-CPU liveness progress to
+ R21ALIVE
+
+Adds a per-CPU table at the end of the same 8 KiB static uncached RAM area (0x26200000 -> 0xfd800000): 8 CPUs x 4 words (tick count, last boottime ms, jiffies/online CPUs, checksum). Each online CPU updates only its own slot every 50 ms from its own pinned hrtimer in hard-IRQ context, started on CPUs already online at early_initcall and on later CPUs from a CPU_STARTING notifier (cancelled on CPU_DYING). Header version bumped to 2; ring shrinks from 508 to 500 records. Next boot prints 'R21ALIVE prev cpuN: ...' for all 8 CPUs after the ring summary. Existing ring, markers and r22 mapping unchanged.
+---
+ arch/arm/mach-exynos/n910u-r21-alive.c | 147 ++++++++++++++++++++++++-
+ 1 file changed, 145 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-exynos/n910u-r21-alive.c b/arch/arm/mach-exynos/n910u-r21-alive.c
+index d20be0f09cd..50692cb8617 100644
+--- a/arch/arm/mach-exynos/n910u-r21-alive.c
++++ b/arch/arm/mach-exynos/n910u-r21-alive.c
+@@ -39,6 +39,9 @@
+ #include <linux/errno.h>
+ #include <linux/types.h>
+ #include <linux/spinlock.h>
++#include <linux/percpu.h>
++#include <linux/cpu.h>
++#include <linux/jiffies.h>
+ 
+ /* r22: static uncached mapping, same method as Samsung sec_log */
+ #include <asm/mach/map.h>
+@@ -48,11 +51,21 @@
+ #define R21_PA		0x26200000UL
+ #define R21_SIZE	0x2000UL
+ #define R21_MAGIC	0x52323141	/* "R21A" */
+-#define R21_VERSION	1
++#define R21_VERSION	2	/* r23: per-CPU table added, ring smaller */
+ #define R21_PERIOD_MS	50
+ #define R21_HDR_WORDS	16
+ #define R21_REC_WORDS	4
+-#define R21_NREC	((R21_SIZE / 4 - R21_HDR_WORDS) / R21_REC_WORDS)
++/*
++ * r23: per-CPU liveness table at the END of the 8 KiB area.
++ * 8 CPUs x 4 words = 32 words. Each CPU writes only its own slot, from its
++ * own pinned hrtimer (hard-IRQ context), so no lock is needed.
++ * Slot words: 0 tick count, 1 last boottime ms, 2 last jiffies (low 28 bits)
++ * | online CPUs << 28, 3 checksum. All zero = CPU never ran its timer.
++ */
++#define R23_NCPU	8
++#define R23_CPU_WORDS	4
++#define R23_TABLE_WORD	(R21_SIZE / 4 - R23_NCPU * R23_CPU_WORDS)
++#define R21_NREC	((R23_TABLE_WORD - R21_HDR_WORDS) / R21_REC_WORDS)
+ #define R21_PRINT_MAX	480
+ 
+ /*
+@@ -92,6 +105,9 @@ static u32 r21_prev_hdr[R21_HDR_WORDS];
+ static u32 r21_prev[R21_NREC][R21_REC_WORDS];
+ static int r21_prev_state;	/* 0 none/invalid, 1 valid, -1 bad checksum */
+ static u32 r21_prev_bad;
++static u32 r21_prev_cpu[R23_NCPU][R23_CPU_WORDS];
++static DEFINE_PER_CPU(struct hrtimer, r23_cpu_timer);
++static DEFINE_PER_CPU(u32, r23_cpu_ticks);
+ 
+ static inline u32 r21_rd(unsigned int word)
+ {
+@@ -243,6 +259,103 @@ void __init n910u_r22_map_io(void)
+ 	r21_map_called = true;
+ }
+ 
++static u32 r23_cpu_sum(u32 cpu, u32 a, u32 b, u32 c)
++{
++	return (a * 2654435761U) ^ (b * 40503U) ^ (c * 2246822519U) ^
++	       (0x43323555U + cpu * 0x9e3779b9U);
++}
++
++/* Runs on CPU cpu only (its own timer, STARTING or init). */
++static void r23_cpu_update(unsigned int cpu)
++{
++	u32 ms, cnt, info, w;
++
++	if (!r21_active || !r21_base || cpu >= R23_NCPU)
++		return;
++	cnt = ++per_cpu(r23_cpu_ticks, cpu);
++	ms = (u32)ktime_to_ms(ktime_get_boottime());
++	info = ((u32)jiffies & 0x0fffffff) | (((u32)num_online_cpus() & 0xf) << 28);
++	w = R23_TABLE_WORD + cpu * R23_CPU_WORDS;
++	r21_wr(w, cnt);
++	r21_wr(w + 1, ms);
++	r21_wr(w + 2, info);
++	r21_wr(w + 3, r23_cpu_sum(cpu, cnt, ms, info));
++}
++
++static enum hrtimer_restart r23_cpu_timer_fn(struct hrtimer *t)
++{
++	if (!r21_active)
++		return HRTIMER_NORESTART;
++	r23_cpu_update(smp_processor_id());
++	hrtimer_forward_now(t, ktime_set(0, R21_PERIOD_MS * NSEC_PER_MSEC));
++	return HRTIMER_RESTART;
++}
++
++/* Runs on the CPU whose timer is to be started. */
++static void r23_cpu_timer_start(void *unused)
++{
++	struct hrtimer *t = this_cpu_ptr(&r23_cpu_timer);
++
++	if (!r21_active)
++		return;
++	if (hrtimer_active(t))
++		return;
++	hrtimer_init(t, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED);
++	t->function = r23_cpu_timer_fn;
++	r23_cpu_update(smp_processor_id());
++	hrtimer_start(t, ktime_set(0, R21_PERIOD_MS * NSEC_PER_MSEC),
++		      HRTIMER_MODE_REL_PINNED);
++}
++
++/* Runs on the dying CPU. */
++static void r23_cpu_timer_stop(void *unused)
++{
++	hrtimer_cancel(this_cpu_ptr(&r23_cpu_timer));
++}
++
++static int r23_cpu_notify(struct notifier_block *nb, unsigned long action,
++			  void *hcpu)
++{
++	long cpu = (long)hcpu;
++
++	switch (action & ~CPU_TASKS_FROZEN) {
++	case CPU_STARTING:
++		/* called on the new CPU, before it is set online */
++		r23_cpu_timer_start(NULL);
++		break;
++	case CPU_DYING:
++		/* called on the dying CPU, interrupts disabled */
++		r23_cpu_timer_stop(NULL);
++		break;
++	case CPU_ONLINE:
++		/* safety net if STARTING was missed */
++		if (cpu_online(cpu))
++			smp_call_function_single(cpu, r23_cpu_timer_start, NULL, 1);
++		break;
++	}
++	return NOTIFY_OK;
++}
++
++static struct notifier_block r23_cpu_nb = {
++	.notifier_call = r23_cpu_notify,
++};
++
++static void __init r23_start_percpu(void)
++{
++	int cpu;
++
++	/*
++	 * Register first, then start timers on CPUs already online, with
++	 * hotplug locked so no CPU goes up or down in between. CPUs that come
++	 * online later start their timer from CPU_STARTING.
++	 */
++	cpu_notifier_register_begin();
++	__register_cpu_notifier(&r23_cpu_nb);
++	for_each_online_cpu(cpu)
++		smp_call_function_single(cpu, r23_cpu_timer_start, NULL, 1);
++	cpu_notifier_register_done();
++}
++
+ static int __init r21_early_init(void)
+ {
+ 	u32 h[R21_HDR_WORDS];
+@@ -272,21 +385,36 @@ static int __init r21_early_init(void)
+ 		}
+ 		r21_prev_state = 1;
+ 		r21_hdr_write(h[H_BOOT] + 1);
++		for (i = 0; i < R23_NCPU; i++) {
++			unsigned int w = R23_TABLE_WORD + i * R23_CPU_WORDS;
++
++			r21_prev_cpu[i][0] = r21_rd(w);
++			r21_prev_cpu[i][1] = r21_rd(w + 1);
++			r21_prev_cpu[i][2] = r21_rd(w + 2);
++			r21_prev_cpu[i][3] = r21_rd(w + 3);
++		}
+ 	} else {
+ 		r21_prev_state = (h[H_MAGIC] == R21_MAGIC) ? -1 : 0;
+ 		r21_prev_bad = h[H_MAGIC];
+ 		r21_hdr_write(1);
+ 	}
+ 	r21_put(R21_MARK_START, 0);
++	/* r23: clear the per-CPU table for this boot */
++	for (i = R23_TABLE_WORD; i < R21_SIZE / 4; i++)
++		r21_wr(i, 0);
+ 
+ 	hrtimer_init(&r21_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	r21_timer.function = r21_timer_fn;
+ 	r21_active = true;
+ 	hrtimer_start(&r21_timer, ktime_set(0, R21_PERIOD_MS * NSEC_PER_MSEC),
+ 		      HRTIMER_MODE_REL);
++	r23_start_percpu();
+ 	pr_info("R21ALIVE: recorder started, RAM 0x%lx size 0x%lx slots %u, every %d ms, reserved %d, prev state %d\n",
+ 		R21_PA, R21_SIZE, (unsigned int)R21_NREC, R21_PERIOD_MS, ret,
+ 		r21_prev_state);
++	pr_info("R23CPU: per-CPU timers started, online now %u, table at word %u, version %u\n",
++		(unsigned int)num_online_cpus(), (unsigned int)R23_TABLE_WORD,
++		(unsigned int)R21_VERSION);
+ 	return 0;
+ }
+ early_initcall(r21_early_init);
+@@ -340,6 +468,21 @@ static void r21_print_prev(void)
+ 	pr_info("R21ALIVE prev: last valid tick %u at %u ms, bad records %u\n",
+ 		last_tick, last_tick_ms, bad);
+ 
++	/* r23: per-CPU liveness summary */
++	for (i = 0; i < R23_NCPU; i++) {
++		u32 cnt = r21_prev_cpu[i][0], ms = r21_prev_cpu[i][1];
++		u32 info = r21_prev_cpu[i][2], sum = r21_prev_cpu[i][3];
++
++		if (!cnt && !ms && !info && !sum) {
++			pr_info("R21ALIVE prev cpu%u: never ran\n", i);
++			continue;
++		}
++		pr_info("R21ALIVE prev cpu%u: ticks=%u last_ms=%u last=%u.%03u jiffies=%u online=%u %s\n",
++			i, cnt, ms, ms / 1000, ms % 1000, info & 0x0fffffff,
++			info >> 28,
++			sum == r23_cpu_sum(i, cnt, ms, info) ? "checksum ok" : "BAD checksum");
++	}
++
+ 	/* Pass 2: print records, newest R21_PRINT_MAX if there are more. */
+ 	if (n > R21_PRINT_MAX) {
+ 		start = (start + (n - R21_PRINT_MAX)) % R21_NREC;
+-- 
+2.47.3
+
