@@ -8,6 +8,14 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r26 (2026-12-22, r6-permissive build): SELinux permissive + PID 1 fault/panic recorder (R26FAULT) + disable BPF_JIT - TEST ONLY
+
+Reverts R25DISP (r25 logs proved skipping brightness/fb_blank hardware writes in 15..90 s did not prevent the ~21 s freeze). Keeps R24RST, R21ALIVE + prev_long, R23CPU, and PID 1 early-init stage markers 8..13. Built with `N910U_SELINUX_PERMISSIVE=true` (`androidboot.selinux=permissive` in `boot.img` cmdline). Remove before release.
+
+| Patch | Commit | What it does | Why | Risk |
+|---|---|---|---|---|
+| kernel/samsung/universal5433/test-only-r26/0001-exynos5433-r26-TEST-ONLY-PID-1-fault-panic-recorder-.patch | kernel 88d83e90368 | (1) Reverts R25DISP display skip hooks. (2) Adds R26FAULT (16 words inside the exact 8 KiB R21ALIVE RAM region, version 4, BUILD_BUG_ON verified, also archived in prev_long v2 [28 tail recs]): hooks `force_sig_info()` (PID 1 SIGBUS/SIGSEGV/SIGILL/SIGABRT), `do_exit()` (PID 1), and lockless `panic()` marker; records sig, exit_code, si_code, thread.address, thread.error_code (FSR), ARM_pc/lr/sp/cpsr, fault_ms, panic_ms, panic_cpu, and prints `R26FAULT:` in prev and prev_long on next boot. (3) Disables `CONFIG_BPF_JIT` in `lineage_trhpltexx_defconfig` so ARM32 eBPF JIT (`bpf_jit_32.c`) is bypassed in favor of the pure C interpreter while keeping `CONFIG_BPF_SYSCALL`/`CONFIG_CGROUP_BPF` enabled (official LOS20 `bpfloader.rc` has `reboot_on_failure` and `netd` exits on BPF init failure). | r25 logs showed: (a) skipping brightness=186 did not stop the ~21 s freeze; (b) prev_long captured all 8 CPUs stalling together within 40 ms after logd stopped; (c) early ~2.9-3.5 s reboots are PID 1 exiting with signal 7 (SIGBUS) 1 ms after re-exec; (d) reference LOS20 kernel boots N910C in forced SELinux permissive mode without ARM32 eBPF JIT. | Low: strictly bounded 8 KiB RAM layout (BUILD_BUG_ON), lockless panic hook, interpreter-only eBPF (slightly slower packet filtering, zero userspace breakage), TEST ONLY permissive SELinux mode. |
+
 ## test-only-r25 (2026-12-22, r5 build): multi-boot archive + PID 1 checkpoints + display boot-window skip - TEST ONLY
 
 Reverts R24GPU (r24 logs proved holding 14ac0000.mali awake did not fix either the ~2.72 s early stop or the ~21 s freeze). Keeps R24RST, R21ALIVE, and R23CPU. Remove before release.

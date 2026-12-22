@@ -1,0 +1,582 @@
+From 88d83e90368fb48c3a1569df98439c17fd5a9f04 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 22 Dec 2026 23:21:50 +0800
+Subject: [PATCH] exynos5433: r26 TEST ONLY - PID 1 fault/panic recorder
+ (R26FAULT), disable BPF_JIT, revert R25DISP
+
+TEST ONLY build on top of r25 (ef872c48bec).
+
+1. Reverts R25DISP (r25 logs proved skipping brightness/fb_blank hardware writes in 15..90 s did not prevent the ~21 s freeze). Keeps R24RST, R21ALIVE + prev_long, R23CPU, and PID 1 early-init stages 8..13.
+2. Adds R26FAULT (16 words inside the exact 8 KiB R21ALIVE region, version 4, BUILD_BUG_ON verified, also archived in prev_long v2):
+   - Hooks force_sig_info() (PID 1 SIGBUS/SIGSEGV/SIGILL/SIGABRT), do_exit() (PID 1), and lockless panic() marker.
+   - Captures sig, exit_code, si_code, thread.address, thread.error_code (FSR), ARM_pc/lr/sp/cpsr, fault_ms, panic_ms, panic_cpu.
+   - Prints R26FAULT: lines in prev and prev_long on next boot.
+3. Disables CONFIG_BPF_JIT in lineage_trhpltexx_defconfig so ARM32 eBPF JIT (bpf_jit_32.c) is bypassed in favor of the pure C interpreter, while keeping CONFIG_BPF_SYSCALL/CONFIG_CGROUP_BPF enabled (official LOS20 bpfloader.rc has reboot_on_failure and netd exit(1)s if BPF syscall is absent).
+4. Built with N910U_SELINUX_PERMISSIVE=true (androidboot.selinux=permissive in boot.img cmdline).
+---
+ arch/arm/configs/lineage_trhpltexx_defconfig  |   2 +-
+ arch/arm/mach-exynos/n910u-r21-alive.c        | 235 +++++++++++++-----
+ drivers/video/exynos/decon_display/decon_fb.c |   4 -
+ .../video/exynos/panels/s6e3ha2_mipi_lcd.c    |   5 -
+ kernel/exit.c                                 |   7 +-
+ kernel/panic.c                                |   4 +
+ kernel/signal.c                               |   8 +
+ 7 files changed, 188 insertions(+), 77 deletions(-)
+
+diff --git a/arch/arm/configs/lineage_trhpltexx_defconfig b/arch/arm/configs/lineage_trhpltexx_defconfig
+index 7ef20227141..fd61c3a2a36 100644
+--- a/arch/arm/configs/lineage_trhpltexx_defconfig
++++ b/arch/arm/configs/lineage_trhpltexx_defconfig
+@@ -4819,7 +4819,7 @@ CONFIG_AVERAGE=y
+ # LOS20 port (n910u): eBPF/cgroup-bpf backport + kernel version spoof
+ CONFIG_BPF=y
+ CONFIG_BPF_SYSCALL=y
+-CONFIG_BPF_JIT=y
++# CONFIG_BPF_JIT is not set
+ CONFIG_CGROUP_BPF=y
+ CONFIG_NET_CLS_BPF=y
+ CONFIG_NET_ACT_BPF=y
+diff --git a/arch/arm/mach-exynos/n910u-r21-alive.c b/arch/arm/mach-exynos/n910u-r21-alive.c
+index eaada9bfd98..5768aa1f40a 100644
+--- a/arch/arm/mach-exynos/n910u-r21-alive.c
++++ b/arch/arm/mach-exynos/n910u-r21-alive.c
+@@ -1,8 +1,8 @@
+ /*
+- * N910U r21..r25 TEST BUILD ONLY: kernel liveness recorder (R21ALIVE),
++ * N910U r21..r26 TEST BUILD ONLY: kernel liveness recorder (R21ALIVE),
+  * per-CPU liveness (R23CPU), reset reason (R24RST), multi-boot long-boot
+- * archive (prev_long), PID 1 early-init checkpoints, and display boot-window
+- * bypass (R25DISP).
++ * archive (prev_long), PID 1 early-init checkpoints, and PID 1 fault/panic
++ * context (R26FAULT; R25DISP reverted).
+  *
+  * Every saved log (kernel heartbeat included) reaches /data through logd,
+  * so a stuck logd, stuck /data writes and a locked-up kernel all look the
+@@ -15,11 +15,12 @@
+  *    0x26200000..0x26202000 (8 KiB = 2048 u32 words), the unused gap between
+  *    the Samsung sec_log buffer (ends 0x26200000) and the sec_tima_log buffer
+  *    (starts 0x26202000), mapped static uncached (MT_DEVICE) at 0xfd800000.
+- *  - r25 layout (version 3, exact 2048 words):
++ *  - r26 layout (version 4, exact 2048 words):
+  *      words    0..15   : active header (16 words, incl. R24RST words 8..11)
+- *      words   16..1839 : active ring (456 records x 4 words = 1824 words)
++ *      words   16..1823 : active ring (452 records x 4 words = 1808 words)
++ *      words 1824..1839 : active R26FAULT block (16 words)
+  *      words 1840..1871 : active per-CPU table (8 CPUs x 4 words = 32 words)
+- *      words 1872..2047 : prev_long archive (16 hdr + 32 cpu + 128 recs = 176)
++ *      words 1872..2047 : prev_long archive (16 hdr + 32 cpu + 16 fault + 112 recs = 176)
+  *  - On boot init, if the immediate previous boot ran >= 5000 ms, its
+  *    snapshot is saved into prev_long. If the immediate previous boot was a
+  *    short/early-stop boot (< 5000 ms), prev_long is preserved untouched so
+@@ -46,6 +47,7 @@
+ #include <linux/moduleparam.h>
+ #include <linux/sched.h>
+ #include <linux/atomic.h>
++#include <asm/ptrace.h>
+ #include <mach/regs-pmu.h>
+ 
+ /* r22: static uncached mapping, same method as Samsung sec_log */
+@@ -57,7 +59,7 @@
+ #define R21_SIZE	0x2000UL
+ #define R21_WORDS	(R21_SIZE / 4)		/* 2048 words */
+ #define R21_MAGIC	0x52323141		/* "R21A" */
+-#define R21_VERSION	3			/* r25: prev_long archive added */
++#define R21_VERSION	4			/* r26: R26FAULT added */
+ #define R21_PERIOD_MS	50
+ #define R21_HDR_WORDS	16
+ #define R21_REC_WORDS	4
+@@ -66,19 +68,43 @@
+ #define R23_NCPU	8
+ #define R23_CPU_WORDS	4
+ 
+-/* r25: prev_long archive at the end of the 8 KiB region (176 words) */
++/* r26: PID 1 fault / exit / panic context block (16 words) */
++#define R26_FAULT_MAGIC		0x52323646	/* "R26F" */
++#define R26_FAULT_WORDS		16
++#define F_MAGIC		0
++#define F_FLAGS		1	/* bit0=sig, bit1=do_exit, bit2=panic */
++#define F_SIG		2
++#define F_EXIT_CODE	3
++#define F_ADDR		4
++#define F_FSR		5
++#define F_PC		6
++#define F_LR		7
++#define F_SP		8
++#define F_CPSR		9
++#define F_FAULT_MS	10
++#define F_PANIC_MS	11
++#define F_PANIC_CPU	12
++#define F_SI_CODE	13
++#define F_RSVD		14
++#define F_SUM		15
++#define R26_FF_SIG	(1u << 0)
++#define R26_FF_EXIT	(1u << 1)
++#define R26_FF_PANIC	(1u << 2)
++
++/* r25/r26: prev_long archive at the end of the 8 KiB region (176 words) */
+ #define R25_LONG_MAGIC		0x5232354c	/* "R25L" */
+-#define R25_LONG_VERSION	1
++#define R25_LONG_VERSION	2
+ #define R25_LONG_HDR_WORDS	16
+-#define R25_LONG_NREC		32
++#define R25_LONG_NREC		28
+ #define R25_LONG_WORDS		(R25_LONG_HDR_WORDS + R23_NCPU * R23_CPU_WORDS + \
+-				 R25_LONG_NREC * R21_REC_WORDS)
++				 R26_FAULT_WORDS + R25_LONG_NREC * R21_REC_WORDS)
+ #define R25_LONG_WORD		(R21_WORDS - R25_LONG_WORDS)	/* 1872 */
+ #define R25_LONG_MIN_MS		5000
+ 
+ #define R23_TABLE_WORD		(R25_LONG_WORD - R23_NCPU * R23_CPU_WORDS) /* 1840 */
+-#define R21_NREC		((R23_TABLE_WORD - R21_HDR_WORDS) / R21_REC_WORDS) /* 456 */
+-#define R21_PRINT_MAX		456
++#define R26_FAULT_WORD		(R23_TABLE_WORD - R26_FAULT_WORDS) /* 1824 */
++#define R21_NREC		((R26_FAULT_WORD - R21_HDR_WORDS) / R21_REC_WORDS) /* 452 */
++#define R21_PRINT_MAX		452
+ 
+ /* Static uncached mapping VA (between sec_debug aux log and S5P_VA_CHIPID) */
+ #define R22_VA		((unsigned long)S3C_ADDR(0x01800000))
+@@ -136,9 +162,8 @@
+ #define R25_ST_PID1_SEL_START	11	/* PID 1 security_load_policy start */
+ #define R25_ST_PID1_SEL_END	12	/* PID 1 security_load_policy end */
+ #define R25_ST_PID1_EXIT	13	/* PID 1 entered do_exit */
+-#define R25_ST_DISP_SKIP_BL	14	/* R25DISP skipped panel brightness */
+-#define R25_ST_DISP_SKIP_BLANK	15	/* R25DISP skipped s3c_fb_blank */
+ #define R25_ST_PID1_EXEC_ERR	16	/* PID 1 do_execve_common failed */
++#define R26_ST_PANIC		17	/* panic() entered */
+ 
+ static void __iomem *r21_base;
+ static bool r21_map_called;
+@@ -153,11 +178,13 @@ static u32 r21_prev[R21_NREC][R21_REC_WORDS];
+ static int r21_prev_state;	/* 0 none/invalid, 1 valid, -1 bad checksum */
+ static u32 r21_prev_bad;
+ static u32 r21_prev_cpu[R23_NCPU][R23_CPU_WORDS];
++static u32 r26_prev_fault[R26_FAULT_WORDS];
+ 
+ /* Archived last long boot (>= 5000 ms) snapshot */
+ static bool r25_long_valid;
+ static u32 r25_long_hdr[R25_LONG_HDR_WORDS];
+ static u32 r25_long_cpu[R23_NCPU][R23_CPU_WORDS];
++static u32 r25_long_fault[R26_FAULT_WORDS];
+ static u32 r25_long_rec[R25_LONG_NREC][R21_REC_WORDS];
+ 
+ static DEFINE_PER_CPU(struct hrtimer, r23_cpu_timer);
+@@ -169,13 +196,6 @@ static bool r24_rst_read;
+ static atomic_t r25_pid1_exec_cnt = ATOMIC_INIT(0);
+ static atomic_t r25_pid1_mount_cnt = ATOMIC_INIT(0);
+ 
+-/* r25 TEST ONLY display bypass (15..90 s boot window) */
+-static bool r25_disp_skip = true;
+-module_param_named(disp_skip, r25_disp_skip, bool, 0444);
+-#define R25_DISP_WIN_START_MS	15000
+-#define R25_DISP_WIN_END_MS	90000
+-static atomic_t r25_disp_bl_skips = ATOMIC_INIT(0);
+-static atomic_t r25_disp_blank_skips = ATOMIC_INIT(0);
+ 
+ static inline u32 r21_rd(unsigned int word)
+ {
+@@ -208,8 +228,19 @@ static u32 r23_cpu_sum(u32 cpu, u32 a, u32 b, u32 c)
+ 	       (0x43323555U + cpu * 0x9e3779b9U);
+ }
+ 
++static u32 r26_fault_sum(const u32 *f)
++{
++	u32 s = 0x52323646U;
++	unsigned int i;
++
++	for (i = 0; i < F_SUM; i++)
++		s = (s << 5) + s + f[i];
++	return s;
++}
++
+ static u32 r25_long_sum(const u32 *hdr,
+ 			const u32 cpu[R23_NCPU][R23_CPU_WORDS],
++			const u32 fault[R26_FAULT_WORDS],
+ 			const u32 rec[R25_LONG_NREC][R21_REC_WORDS],
+ 			u32 nrec)
+ {
+@@ -221,6 +252,8 @@ static u32 r25_long_sum(const u32 *hdr,
+ 	for (i = 0; i < R23_NCPU; i++)
+ 		for (j = 0; j < R23_CPU_WORDS; j++)
+ 			s = (s << 5) + s + cpu[i][j];
++	for (i = 0; i < R26_FAULT_WORDS; i++)
++		s = (s << 5) + s + fault[i];
+ 	if (nrec > R25_LONG_NREC)
+ 		nrec = R25_LONG_NREC;
+ 	for (i = 0; i < nrec; i++)
+@@ -280,12 +313,14 @@ static bool __init r25_long_load_from_ram(void)
+ 		for (j = 0; j < R23_CPU_WORDS; j++)
+ 			r25_long_cpu[i][j] = r21_rd(w++);
+ 	}
++	for (i = 0; i < R26_FAULT_WORDS; i++)
++		r25_long_fault[i] = r21_rd(w++);
+ 	for (i = 0; i < R25_LONG_NREC; i++) {
+ 		for (j = 0; j < R21_REC_WORDS; j++)
+ 			r25_long_rec[i][j] = (i < nrec) ? r21_rd(w++) : 0;
+ 	}
+ 	if (r25_long_hdr[PL_SUM] !=
+-	    r25_long_sum(r25_long_hdr, r25_long_cpu, r25_long_rec, nrec))
++	    r25_long_sum(r25_long_hdr, r25_long_cpu, r25_long_fault, r25_long_rec, nrec))
+ 		return false;
+ 	return true;
+ }
+@@ -303,6 +338,8 @@ static void __init r25_long_store_to_ram(void)
+ 	for (i = 0; i < R23_NCPU; i++)
+ 		for (j = 0; j < R23_CPU_WORDS; j++)
+ 			r21_wr(w++, r25_long_cpu[i][j]);
++	for (i = 0; i < R26_FAULT_WORDS; i++)
++		r21_wr(w++, r25_long_fault[i]);
+ 	for (i = 0; i < R25_LONG_NREC; i++)
+ 		for (j = 0; j < R21_REC_WORDS; j++)
+ 			r21_wr(w++, r25_long_rec[i][j]);
+@@ -362,6 +399,7 @@ static void __init r25_maybe_archive_prev(void)
+ 	memset(r25_long_hdr, 0, sizeof(r25_long_hdr));
+ 	memset(r25_long_rec, 0, sizeof(r25_long_rec));
+ 	memcpy(r25_long_cpu, r21_prev_cpu, sizeof(r25_long_cpu));
++	memcpy(r25_long_fault, r26_prev_fault, sizeof(r25_long_fault));
+ 
+ 	keep = n < R25_LONG_NREC ? n : R25_LONG_NREC;
+ 	rec_start = (start + (n - keep)) % R21_NREC;
+@@ -390,7 +428,7 @@ static void __init r25_maybe_archive_prev(void)
+ 	r25_long_hdr[PL_STAGEMASK] = stage_mask;
+ 	r25_long_hdr[PL_LASTSTAGE] = last_stage;
+ 	r25_long_hdr[PL_SUM] = r25_long_sum(r25_long_hdr, r25_long_cpu,
+-					    r25_long_rec, keep);
++					    r25_long_fault, r25_long_rec, keep);
+ 	r25_long_valid = true;
+ 	r25_long_store_to_ram();
+ }
+@@ -525,47 +563,100 @@ void n910u_r25_pid1_mount(const char *dir, const char *type)
+ 			 R25_ST_PID1_MOUNT | ((u32)(seq & 0xff) << 8));
+ }
+ 
+-/* r25: TEST ONLY display transition guard during 15..90 s boot window */
+-int n910u_r25_disp_should_skip_bl(int brightness)
++/* r26: capture PID 1 SIGBUS/SIGSEGV fault context, do_exit, and panic() */
++static void r26_fault_write_locked(u32 *f)
+ {
+-	u32 ms;
+-	int cnt;
++	unsigned int i;
+ 
+-	if (!r25_disp_skip)
+-		return false;
+-	ms = (u32)ktime_to_ms(ktime_get_boottime());
+-	if (ms < R25_DISP_WIN_START_MS || ms >= R25_DISP_WIN_END_MS)
+-		return false;
+-	cnt = atomic_inc_return(&r25_disp_bl_skips);
+-	if (cnt <= 16) {
+-		r21_mark(R21_MARK_STAGE,
+-			 R25_ST_DISP_SKIP_BL | ((u32)(brightness & 0xff) << 8));
+-		pr_info("R25DISP: skipped panel brightness=%d at %u ms (window %u..%u ms, count=%d)\n",
+-			brightness, ms, R25_DISP_WIN_START_MS,
+-			R25_DISP_WIN_END_MS, cnt);
++	f[F_MAGIC] = R26_FAULT_MAGIC;
++	f[F_SUM] = r26_fault_sum(f);
++	for (i = 0; i < R26_FAULT_WORDS; i++)
++		r21_wr(R26_FAULT_WORD + i, f[i]);
++}
++
++static void r26_fault_read_cur(u32 *f)
++{
++	unsigned int i;
++
++	for (i = 0; i < R26_FAULT_WORDS; i++)
++		f[i] = r21_rd(R26_FAULT_WORD + i);
++	if (f[F_MAGIC] != R26_FAULT_MAGIC || f[F_SUM] != r26_fault_sum(f)) {
++		memset(f, 0, sizeof(u32) * R26_FAULT_WORDS);
++		f[F_PANIC_CPU] = 0xffffffffU;
+ 	}
+-	return true;
+ }
+ 
+-int n910u_r25_disp_should_skip_blank(int blank_mode)
++void n910u_r26_pid1_fault(struct task_struct *t, int sig, u32 si_code)
+ {
+-	u32 ms;
+-	int cnt;
++	unsigned long flags;
++	u32 f[R26_FAULT_WORDS];
++	struct pt_regs *regs;
+ 
+-	if (!r25_disp_skip)
+-		return false;
+-	ms = (u32)ktime_to_ms(ktime_get_boottime());
+-	if (ms < R25_DISP_WIN_START_MS || ms >= R25_DISP_WIN_END_MS)
+-		return false;
+-	cnt = atomic_inc_return(&r25_disp_blank_skips);
+-	if (cnt <= 16) {
+-		r21_mark(R21_MARK_STAGE,
+-			 R25_ST_DISP_SKIP_BLANK | ((u32)(blank_mode & 0xff) << 8));
+-		pr_info("R25DISP: skipped s3c_fb_blank=%d at %u ms (window %u..%u ms, count=%d)\n",
+-			blank_mode, ms, R25_DISP_WIN_START_MS,
+-			R25_DISP_WIN_END_MS, cnt);
++	if (!r21_active || !r21_base || !t || t->pid != 1)
++		return;
++	regs = task_pt_regs(t);
++	spin_lock_irqsave(&r21_lock, flags);
++	r26_fault_read_cur(f);
++	f[F_FLAGS] |= R26_FF_SIG;
++	f[F_SIG] = (u32)sig;
++	f[F_SI_CODE] = si_code;
++	f[F_ADDR] = (u32)t->thread.address;
++	f[F_FSR] = (u32)t->thread.error_code;
++	if (regs) {
++		f[F_PC] = (u32)regs->ARM_pc;
++		f[F_LR] = (u32)regs->ARM_lr;
++		f[F_SP] = (u32)regs->ARM_sp;
++		f[F_CPSR] = (u32)regs->ARM_cpsr;
+ 	}
+-	return true;
++	f[F_FAULT_MS] = (u32)ktime_to_ms(ktime_get_boottime());
++	r26_fault_write_locked(f);
++	spin_unlock_irqrestore(&r21_lock, flags);
++}
++
++void n910u_r26_pid1_exit(struct task_struct *tsk, u32 code)
++{
++	unsigned long flags;
++	u32 f[R26_FAULT_WORDS];
++	struct pt_regs *regs;
++
++	if (!r21_active || !r21_base || !tsk || tsk->pid != 1)
++		return;
++	regs = task_pt_regs(tsk);
++	spin_lock_irqsave(&r21_lock, flags);
++	r26_fault_read_cur(f);
++	f[F_FLAGS] |= R26_FF_EXIT;
++	f[F_EXIT_CODE] = code;
++	if (!(f[F_FLAGS] & R26_FF_SIG)) {
++		f[F_ADDR] = (u32)tsk->thread.address;
++		f[F_FSR] = (u32)tsk->thread.error_code;
++		if (regs) {
++			f[F_PC] = (u32)regs->ARM_pc;
++			f[F_LR] = (u32)regs->ARM_lr;
++			f[F_SP] = (u32)regs->ARM_sp;
++			f[F_CPSR] = (u32)regs->ARM_cpsr;
++		}
++		f[F_FAULT_MS] = (u32)ktime_to_ms(ktime_get_boottime());
++	}
++	r26_fault_write_locked(f);
++	spin_unlock_irqrestore(&r21_lock, flags);
++}
++
++/* Lockless so panic() can never deadlock if panic happened under r21_lock */
++void n910u_r26_mark_panic(void)
++{
++	u32 f[R26_FAULT_WORDS];
++	unsigned int i;
++
++	if (!r21_base)
++		return;
++	for (i = 0; i < R26_FAULT_WORDS; i++)
++		f[i] = r21_rd(R26_FAULT_WORD + i);
++	if (f[F_MAGIC] != R26_FAULT_MAGIC || f[F_SUM] != r26_fault_sum(f))
++		memset(f, 0, sizeof(f));
++	f[F_FLAGS] |= R26_FF_PANIC;
++	f[F_PANIC_MS] = (u32)ktime_to_ms(ktime_get_boottime());
++	f[F_PANIC_CPU] = (u32)raw_smp_processor_id();
++	r26_fault_write_locked(f);
+ }
+ 
+ static void __init r24_read_reset_reason(void)
+@@ -744,7 +835,8 @@ static int __init r21_early_init(void)
+ 	unsigned int i;
+ 	int ret;
+ 
+-	BUILD_BUG_ON(R21_HDR_WORDS + R21_NREC * R21_REC_WORDS > R23_TABLE_WORD);
++	BUILD_BUG_ON(R21_HDR_WORDS + R21_NREC * R21_REC_WORDS > R26_FAULT_WORD);
++	BUILD_BUG_ON(R26_FAULT_WORD + R26_FAULT_WORDS > R23_TABLE_WORD);
+ 	BUILD_BUG_ON(R23_TABLE_WORD + R23_NCPU * R23_CPU_WORDS > R25_LONG_WORD);
+ 	BUILD_BUG_ON(R25_LONG_WORD + R25_LONG_WORDS > R21_WORDS);
+ 
+@@ -779,6 +871,8 @@ static int __init r21_early_init(void)
+ 		r21_prev_hdr[H_INFORM2] = r21_rd(H_INFORM2);
+ 		r21_prev_hdr[H_INFORM3] = r21_rd(H_INFORM3);
+ 		r21_prev_hdr[H_RSTFLAGS] = r21_rd(H_RSTFLAGS);
++		for (i = 0; i < R26_FAULT_WORDS; i++)
++			r26_prev_fault[i] = r21_rd(R26_FAULT_WORD + i);
+ 		for (i = 0; i < R23_NCPU; i++) {
+ 			unsigned int w = R23_TABLE_WORD + i * R23_CPU_WORDS;
+ 
+@@ -797,8 +891,8 @@ static int __init r21_early_init(void)
+ 	}
+ 	r21_put(R21_MARK_START, 0);
+ 	r24_store_reset_reason();
+-	/* r23/r25: clear ONLY the active per-CPU table (do NOT touch prev_long!) */
+-	for (i = R23_TABLE_WORD; i < R25_LONG_WORD; i++)
++	/* r23/r26: clear ONLY active R26FAULT + per-CPU table (do NOT touch prev_long!) */
++	for (i = R26_FAULT_WORD; i < R25_LONG_WORD; i++)
+ 		r21_wr(i, 0);
+ 
+ 	hrtimer_init(&r21_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+@@ -813,9 +907,6 @@ static int __init r21_early_init(void)
+ 	pr_info("R23CPU: per-CPU timers started, online now %u, table at word %u, prev_long at word %u, version %u\n",
+ 		(unsigned int)num_online_cpus(), (unsigned int)R23_TABLE_WORD,
+ 		(unsigned int)R25_LONG_WORD, (unsigned int)R21_VERSION);
+-	pr_info("R25DISP: boot-window display skip %s (%u..%u ms)\n",
+-		r25_disp_skip ? "ENABLED" : "disabled",
+-		R25_DISP_WIN_START_MS, R25_DISP_WIN_END_MS);
+ 	r24_print_rst("this boot", r24_rst_stat, r24_inform2, r24_inform3, 0);
+ 	return 0;
+ }
+@@ -846,9 +937,8 @@ static const char *r24_stage_name(u32 v)
+ 	case R25_ST_PID1_SEL_START:	return "pid1 selinux_load start";
+ 	case R25_ST_PID1_SEL_END:	return "pid1 selinux_load end";
+ 	case R25_ST_PID1_EXIT:		return "pid1 do_exit";
+-	case R25_ST_DISP_SKIP_BL:	return "R25DISP skip brightness";
+-	case R25_ST_DISP_SKIP_BLANK:	return "R25DISP skip fb_blank";
+ 	case R25_ST_PID1_EXEC_ERR:	return "pid1 do_execve err";
++	case R26_ST_PANIC:		return "panic";
+ 	}
+ 	return "unknown";
+ }
+@@ -877,6 +967,19 @@ static void r21_print_record(const char *tag, u32 a, u32 b, u32 c)
+ 	}
+ }
+ 
++static void r26_print_fault(const char *tag, const u32 f[R26_FAULT_WORDS])
++{
++	if (f[F_MAGIC] != R26_FAULT_MAGIC || f[F_SUM] != r26_fault_sum(f) ||
++	    !f[F_FLAGS]) {
++		pr_info("R26FAULT: %s none\n", tag);
++		return;
++	}
++	pr_info("R26FAULT: %s pid1 flags=0x%x sig=%u code=0x%x si_code=%u addr=0x%08x fsr=0x%08x pc=0x%08x lr=0x%08x sp=0x%08x cpsr=0x%08x fault_ms=%u panic_ms=%u panic_cpu=%d\n",
++		tag, f[F_FLAGS], f[F_SIG], f[F_EXIT_CODE], f[F_SI_CODE],
++		f[F_ADDR], f[F_FSR], f[F_PC], f[F_LR], f[F_SP], f[F_CPSR],
++		f[F_FAULT_MS], f[F_PANIC_MS], (int)f[F_PANIC_CPU]);
++}
++
+ static void r21_print_cpu_table(const char *tag,
+ 				const u32 cpu_tbl[R23_NCPU][R23_CPU_WORDS])
+ {
+@@ -937,6 +1040,7 @@ static void r21_print_prev(void)
+ 	pr_info("R21ALIVE prev: last valid tick %u at %u ms, bad records %u\n",
+ 		last_tick, last_tick_ms, bad);
+ 
++	r26_print_fault("prev", r26_prev_fault);
+ 	r21_print_cpu_table("prev", r21_prev_cpu);
+ 
+ 	if (n > R21_PRINT_MAX) {
+@@ -978,6 +1082,7 @@ static void r25_print_prev_long(void)
+ 	r24_print_rst("prev_long boot started with", r25_long_hdr[PL_RST],
+ 		      r25_long_hdr[PL_INFORM2], r25_long_hdr[PL_INFORM3],
+ 		      r25_long_hdr[PL_RSTFLAGS]);
++	r26_print_fault("prev_long", r25_long_fault);
+ 	r21_print_cpu_table("prev_long", r25_long_cpu);
+ 
+ 	for (i = 0; i < nrec; i++) {
+diff --git a/drivers/video/exynos/decon_display/decon_fb.c b/drivers/video/exynos/decon_display/decon_fb.c
+index 423e91efd62..c985f095c71 100644
+--- a/drivers/video/exynos/decon_display/decon_fb.c
++++ b/drivers/video/exynos/decon_display/decon_fb.c
+@@ -1,5 +1,4 @@
+ extern void n910u_r21_mark_blank(int blank_mode);
+-extern int n910u_r25_disp_should_skip_blank(int blank_mode);
+ /* linux/drivers/decon_display/decon-fb.c
+  *
+  * Copyright 2013-2015 Samsung Electronics
+@@ -987,9 +986,6 @@ static int s3c_fb_blank(int blank_mode, struct fb_info *info)
+ 	dev_info(sfb->dev, "+%s: %d\n", __func__, blank_mode);
+ 	/* N910U r21 TEST BUILD ONLY: record framebuffer blank/unblank */
+ 	n910u_r21_mark_blank(blank_mode);
+-	/* N910U r25 TEST ONLY: skip fb_blank during 15..90 s boot window */
+-	if (n910u_r25_disp_should_skip_blank(blank_mode))
+-		return 0;
+ 	save_decon_operation_time(OPS_CALL_FB_BLANK_IN);
+ 
+ #ifdef CONFIG_USE_VSYNC_SKIP
+diff --git a/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c b/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c
+index e0498053765..9727802881f 100644
+--- a/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c
++++ b/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c
+@@ -1,5 +1,4 @@
+ extern void n910u_r21_mark_brightness(int brightness);
+-extern int n910u_r25_disp_should_skip_bl(int brightness);
+ /* drivers/video/decon_display/s6e3ha2_mipi_lcd.c
+  *
+  * Samsung SoC MIPI LCD driver.
+@@ -1443,10 +1442,6 @@ static int s6e3ha2_set_brightness(struct backlight_device *bd)
+ 		return -EINVAL;
+ 	}
+ 
+-	/* N910U r25 TEST ONLY: skip panel brightness write during 15..90 s boot window */
+-	if (n910u_r25_disp_should_skip_bl(brightness))
+-		return 0;
+-
+ 	if (lcd->ldi_enable) {
+ 		ret = update_brightness(lcd, 0);
+ 		if (ret < 0) {
+diff --git a/kernel/exit.c b/kernel/exit.c
+index be90f10806c..b6e4f8709c1 100644
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -714,6 +714,7 @@ static inline void check_stack_usage(void) {}
+ #endif
+ 
+ extern void n910u_r25_pid1_stage(int stage, u32 detail);
++extern void n910u_r26_pid1_exit(struct task_struct *tsk, u32 code);
+ 
+ void do_exit(long code)
+ {
+@@ -728,9 +729,11 @@ void do_exit(long code)
+ 		panic("Aiee, killing interrupt handler!");
+ 	if (unlikely(!tsk->pid))
+ 		panic("Attempted to kill the idle task!");
+-	/* N910U r25 TEST ONLY: record if PID 1 ever exits */
+-	if (unlikely(tsk->pid == 1))
++	/* N910U r25/r26 TEST ONLY: record if PID 1 ever exits */
++	if (unlikely(tsk->pid == 1)) {
+ 		n910u_r25_pid1_stage(13, (u32)(code & 0xff));
++		n910u_r26_pid1_exit(tsk, (u32)code);
++	}
+ 
+ 	/*
+ 	 * If do_exit is called because this processes oopsed, it's possible
+diff --git a/kernel/panic.c b/kernel/panic.c
+index 9ff05445b90..a1f4c6abbfa 100644
+--- a/kernel/panic.c
++++ b/kernel/panic.c
+@@ -86,6 +86,8 @@ void __weak panic_smp_self_stop(void)
+  *
+  *	This function never returns.
+  */
++extern void n910u_r26_mark_panic(void);
++
+ void panic(const char *fmt, ...)
+ {
+ 	static DEFINE_SPINLOCK(panic_lock);
+@@ -101,6 +103,8 @@ void panic(const char *fmt, ...)
+ 	 * after the panic_lock is acquired) from invoking panic again.
+ 	 */
+ 	local_irq_disable();
++	/* N910U r26 TEST ONLY: lockless panic marker in R21ALIVE */
++	n910u_r26_mark_panic();
+ 
+ 	/*
+ 	 * It's possible to come here directly from a panic-assertion and
+diff --git a/kernel/signal.c b/kernel/signal.c
+index 50e41075ac7..220246b86fb 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -1230,9 +1230,17 @@ int do_send_sig_info(int sig, struct siginfo *info, struct task_struct *p,
+  * We don't want to have recursive SIGSEGV's etc, for example,
+  * that is why we also clear SIGNAL_UNKILLABLE.
+  */
++extern void n910u_r26_pid1_fault(struct task_struct *t, int sig, u32 si_code);
++
+ int
+ force_sig_info(int sig, struct siginfo *info, struct task_struct *t)
+ {
++	/* N910U r26 TEST ONLY: record PID 1 fault signal context */
++	if (unlikely(t && t->pid == 1 &&
++		     (sig == SIGBUS || sig == SIGSEGV ||
++		      sig == SIGILL || sig == SIGABRT)))
++		n910u_r26_pid1_fault(t, sig,
++			(!is_si_special(info) && info) ? (u32)info->si_code : 0);
+ 	unsigned long int flags;
+ 	int ret, blocked, ignored;
+ 	struct k_sigaction *action;
+-- 
+2.47.3
+
