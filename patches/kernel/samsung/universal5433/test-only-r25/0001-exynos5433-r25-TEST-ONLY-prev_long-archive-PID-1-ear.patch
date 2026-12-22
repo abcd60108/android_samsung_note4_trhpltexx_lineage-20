@@ -1,0 +1,1095 @@
+From ef872c48bec637ce6667d0f1bb0f00879951836e Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Tue, 22 Dec 2026 22:17:45 +0800
+Subject: [PATCH] exynos5433: r25 TEST ONLY - prev_long archive, PID 1 early
+ checkpoints, display boot-window skip (revert R24GPU)
+
+TEST ONLY diagnostic/workaround build on top of r24 (422335b3a17).
+
+Reverts R24GPU (r24 logs proved holding 14ac0000.mali awake did not fix either the ~2.72 s early stop or the ~21 s freeze). Keeps R24RST, R21ALIVE, and R23CPU.
+
+1. Multi-boot prev_long archive (R21ALIVE version 3, exact 8 KiB = 2048 words):
+   - Active header (0..15), active ring (16..1839, 456 records), active per-CPU table (1840..1871), prev_long archive (1872..2047, 176 words: 16 hdr + 32 cpu + 32 tail records).
+   - If immediate previous boot ran >= 5000 ms, snapshot it into prev_long.
+   - If immediate previous boot stopped early (< 5000 ms), preserve existing prev_long untouched so an early ~2.72 s stop never wipes a ~21 s freeze snapshot.
+   - Dumps both 'R21ALIVE prev:' and 'R21ALIVE prev_long:' at late_initcall.
+
+2. Early /init handoff & PID 1 checkpoints (in R21ALIVE stage markers):
+   - Hooks gated to current->pid == 1 in early boot (< 15 s):
+     stage 8/9/16: do_execve_common entry/ok/err (fs/exec.c)
+     stage 10: first 8 sys_mount calls (fs/namespace.c)
+     stage 11/12: security_load_policy start/end (security/selinux/selinuxfs.c)
+     stage 13: do_exit of PID 1 (kernel/exit.c, always active).
+
+3. Display boot-window bypass (R25DISP):
+   - During uptime 15000..90000 ms (after 2.6 s panel probe and 7.2 s bootanim startup, covering the ~21 s phase-500 screen-on / brightness=186 transition), s6e3ha2_set_brightness() and s3c_fb_blank() return 0 without writing display hardware, logging R25DISP and recording stage 14/15.
+   - Module param n910u_r25.disp_skip=0 disables it.
+---
+ arch/arm/mach-exynos/n910u-r21-alive.c        | 662 +++++++++++++-----
+ drivers/video/exynos/decon_display/decon_fb.c |   4 +
+ .../video/exynos/panels/s6e3ha2_mipi_lcd.c    |   5 +
+ fs/exec.c                                     |  12 +
+ fs/namespace.c                                |   6 +
+ kernel/exit.c                                 |   5 +
+ security/selinux/selinuxfs.c                  |   7 +
+ 7 files changed, 516 insertions(+), 185 deletions(-)
+
+diff --git a/arch/arm/mach-exynos/n910u-r21-alive.c b/arch/arm/mach-exynos/n910u-r21-alive.c
+index f4f67f86d04..eaada9bfd98 100644
+--- a/arch/arm/mach-exynos/n910u-r21-alive.c
++++ b/arch/arm/mach-exynos/n910u-r21-alive.c
+@@ -1,5 +1,8 @@
+ /*
+- * N910U r21 TEST BUILD ONLY: kernel liveness recorder (R21ALIVE).
++ * N910U r21..r25 TEST BUILD ONLY: kernel liveness recorder (R21ALIVE),
++ * per-CPU liveness (R23CPU), reset reason (R24RST), multi-boot long-boot
++ * archive (prev_long), PID 1 early-init checkpoints, and display boot-window
++ * bypass (R25DISP).
+  *
+  * Every saved log (kernel heartbeat included) reaches /data through logd,
+  * so a stuck logd, stuck /data writes and a locked-up kernel all look the
+@@ -8,22 +11,20 @@
+  *
+  *  - An hrtimer (hard-IRQ context) fires every 50 ms and appends a record
+  *    (counter, boottime ms, CPU, online CPUs) to a ring in RAM.
+- *  - Display markers are appended from the panel brightness update and from
+- *    the framebuffer blank/unblank call.
+- *  - The ring lives at physical 0x26200000..0x26202000 (8 KiB), the unused
+- *    gap between the Samsung sec_log buffer (ends 0x26200000) and the
+- *    sec_tima_log buffer (starts 0x26202000). Both neighbours are reserved
+- *    by the kernel and keep their contents across a warm reset (sec_log
+- *    finds its old magic and saves last_kmsg). The gap is reserved here too
+- *    and mapped uncached, so every write goes straight to DRAM.
+- *  - The header has a magic and a checksum; each record has a checksum.
+- *    Stale or garbage data is reported and ignored.
+- *  - On the next boot (early_initcall) the previous boot's records are
+- *    copied and printed as "R21ALIVE" lines, before the new boot starts
+- *    writing. If that boot freezes too, the lines are still early enough
+- *    (about 1 s) to be persisted.
++ *  - The ring, per-CPU table, and prev_long archive all live inside physical
++ *    0x26200000..0x26202000 (8 KiB = 2048 u32 words), the unused gap between
++ *    the Samsung sec_log buffer (ends 0x26200000) and the sec_tima_log buffer
++ *    (starts 0x26202000), mapped static uncached (MT_DEVICE) at 0xfd800000.
++ *  - r25 layout (version 3, exact 2048 words):
++ *      words    0..15   : active header (16 words, incl. R24RST words 8..11)
++ *      words   16..1839 : active ring (456 records x 4 words = 1824 words)
++ *      words 1840..1871 : active per-CPU table (8 CPUs x 4 words = 32 words)
++ *      words 1872..2047 : prev_long archive (16 hdr + 32 cpu + 128 recs = 176)
++ *  - On boot init, if the immediate previous boot ran >= 5000 ms, its
++ *    snapshot is saved into prev_long. If the immediate previous boot was a
++ *    short/early-stop boot (< 5000 ms), prev_long is preserved untouched so
++ *    an early ~2.72 s stop can never wipe out a ~21 s freeze snapshot.
+  *
+- * A full power loss (battery removed, or off for a long time) clears DRAM.
+  * Remove before release.
+  */
+ #include <linux/kernel.h>
+@@ -42,11 +43,10 @@
+ #include <linux/percpu.h>
+ #include <linux/cpu.h>
+ #include <linux/jiffies.h>
+-#include <linux/workqueue.h>
+ #include <linux/moduleparam.h>
++#include <linux/sched.h>
++#include <linux/atomic.h>
+ #include <mach/regs-pmu.h>
+-#include <linux/pm_runtime.h>
+-#include <linux/platform_device.h>
+ 
+ /* r22: static uncached mapping, same method as Samsung sec_log */
+ #include <asm/mach/map.h>
+@@ -55,37 +55,35 @@
+ 
+ #define R21_PA		0x26200000UL
+ #define R21_SIZE	0x2000UL
+-#define R21_MAGIC	0x52323141	/* "R21A" */
+-#define R21_VERSION	2	/* r23: per-CPU table added, ring smaller */
++#define R21_WORDS	(R21_SIZE / 4)		/* 2048 words */
++#define R21_MAGIC	0x52323141		/* "R21A" */
++#define R21_VERSION	3			/* r25: prev_long archive added */
+ #define R21_PERIOD_MS	50
+ #define R21_HDR_WORDS	16
+ #define R21_REC_WORDS	4
+-/*
+- * r23: per-CPU liveness table at the END of the 8 KiB area.
+- * 8 CPUs x 4 words = 32 words. Each CPU writes only its own slot, from its
+- * own pinned hrtimer (hard-IRQ context), so no lock is needed.
+- * Slot words: 0 tick count, 1 last boottime ms, 2 last jiffies (low 28 bits)
+- * | online CPUs << 28, 3 checksum. All zero = CPU never ran its timer.
+- */
++
++/* r23: per-CPU liveness table (8 CPUs x 4 words = 32 words) */
+ #define R23_NCPU	8
+ #define R23_CPU_WORDS	4
+-#define R23_TABLE_WORD	(R21_SIZE / 4 - R23_NCPU * R23_CPU_WORDS)
+-#define R21_NREC	((R23_TABLE_WORD - R21_HDR_WORDS) / R21_REC_WORDS)
+-#define R21_PRINT_MAX	480
+ 
+-/*
+- * r22: r21 mapped the RAM with ioremap(), but ARM ioremap refuses System RAM
+- * (arch/arm/mm/ioremap.c: "if (WARN_ON(pfn_valid(pfn))) return NULL;"), so
+- * every r21 boot printed "R21ALIVE: ioremap of 0x26200000 failed" and the
+- * recorder never ran. Map it the way sec_log maps its RAM buffer: a static
+- * MT_DEVICE (uncached) mapping made with iotable_init() in map_io, which does
+- * not check pfn_valid. Virtual address S3C_ADDR(0x01800000) = 0xfd800000:
+- * between the sec_debug aux log mapping (0x01600000 + 2 MiB) and
+- * S5P_VA_CHIPID (0x02000000), not used by anything else in this kernel.
+- */
++/* r25: prev_long archive at the end of the 8 KiB region (176 words) */
++#define R25_LONG_MAGIC		0x5232354c	/* "R25L" */
++#define R25_LONG_VERSION	1
++#define R25_LONG_HDR_WORDS	16
++#define R25_LONG_NREC		32
++#define R25_LONG_WORDS		(R25_LONG_HDR_WORDS + R23_NCPU * R23_CPU_WORDS + \
++				 R25_LONG_NREC * R21_REC_WORDS)
++#define R25_LONG_WORD		(R21_WORDS - R25_LONG_WORDS)	/* 1872 */
++#define R25_LONG_MIN_MS		5000
++
++#define R23_TABLE_WORD		(R25_LONG_WORD - R23_NCPU * R23_CPU_WORDS) /* 1840 */
++#define R21_NREC		((R23_TABLE_WORD - R21_HDR_WORDS) / R21_REC_WORDS) /* 456 */
++#define R21_PRINT_MAX		456
++
++/* Static uncached mapping VA (between sec_debug aux log and S5P_VA_CHIPID) */
+ #define R22_VA		((unsigned long)S3C_ADDR(0x01800000))
+ 
+-/* header word indexes */
++/* Active header word indexes */
+ #define H_MAGIC		0
+ #define H_VERSION	1
+ #define H_BOOT		2
+@@ -95,20 +93,7 @@
+ #define H_NREC		6
+ #define H_SUM		7
+ 
+-#define R21_MARK_TICK	0
+-#define R21_MARK_BRIGHT	1
+-#define R21_MARK_BLANK	2
+-#define R21_MARK_START	3
+-#define R21_MARK_STAGE	4	/* r24: boot-stage marker, value = stage id */
+-
+-/*
+- * r24: reset reason. RST_STAT (PMU +0x0404) and INFORM2/3 (PMU +0x0808,
+- * +0x080c; sec_reboot writes the reboot mode to INFORM3) are read through the
+- * static PMU mapping S5P_VA_PMU (map_io, physical 0x105C0000 on Exynos 5433),
+- * which exists before any initcall. Read only; nothing is written or cleared.
+- * Stored in unused header words 8..11 of this boot (header checksum covers
+- * words 0..6 only), printed by the next boot.
+- */
++/* r24: reset reason stored in active header words 8..11 */
+ #define H_RST		8
+ #define H_INFORM2	9
+ #define H_INFORM3	10
+@@ -116,14 +101,44 @@
+ #define R24_RSTF_MAGIC	0x52323400	/* "R24" + flags */
+ #define R24_RSTF_SWREBOOT 0x1		/* software restart ran in this boot */
+ 
+-/* r24 stage ids */
+-#define R24_ST_LATE	1	/* late_initcall */
+-#define R24_ST_KINIT	2	/* kernel_init thread started */
+-#define R24_ST_RUNINIT	3	/* just before exec of /init */
+-#define R24_ST_SWREBOOT	4	/* sec_reboot(): software restart */
+-#define R24_ST_GPU_HELD	5	/* G3D runtime PM reference taken */
+-#define R24_ST_GPU_REL	6	/* G3D runtime PM reference released */
+-#define R24_ST_GPU_NOG3D 7	/* 14ac0000.mali not found */
++/* r25: prev_long header word indexes */
++#define PL_MAGIC	0
++#define PL_VERSION	1
++#define PL_BOOT		2
++#define PL_TOTAL	3
++#define PL_LAST_TICK	4
++#define PL_LAST_MS	5
++#define PL_NREC		6
++#define PL_BAD		7
++#define PL_RST		8
++#define PL_INFORM2	9
++#define PL_INFORM3	10
++#define PL_RSTFLAGS	11
++#define PL_PERIOD	12
++#define PL_STAGEMASK	13
++#define PL_LASTSTAGE	14
++#define PL_SUM		15
++
++#define R21_MARK_TICK	0
++#define R21_MARK_BRIGHT	1
++#define R21_MARK_BLANK	2
++#define R21_MARK_START	3
++#define R21_MARK_STAGE	4	/* low 8 bits = stage id, bits 8..15 = detail */
++
++/* stage ids (low 8 bits of R21_MARK_STAGE value) */
++#define R24_ST_LATE		1	/* late_initcall */
++#define R24_ST_KINIT		2	/* kernel_init thread started */
++#define R24_ST_RUNINIT		3	/* just before exec of /init */
++#define R24_ST_SWREBOOT		4	/* sec_reboot(): software restart */
++#define R25_ST_PID1_EXEC	8	/* PID 1 entered do_execve_common */
++#define R25_ST_PID1_EXEC_OK	9	/* PID 1 do_execve_common returned 0 */
++#define R25_ST_PID1_MOUNT	10	/* PID 1 sys_mount (first 8) */
++#define R25_ST_PID1_SEL_START	11	/* PID 1 security_load_policy start */
++#define R25_ST_PID1_SEL_END	12	/* PID 1 security_load_policy end */
++#define R25_ST_PID1_EXIT	13	/* PID 1 entered do_exit */
++#define R25_ST_DISP_SKIP_BL	14	/* R25DISP skipped panel brightness */
++#define R25_ST_DISP_SKIP_BLANK	15	/* R25DISP skipped s3c_fb_blank */
++#define R25_ST_PID1_EXEC_ERR	16	/* PID 1 do_execve_common failed */
+ 
+ static void __iomem *r21_base;
+ static bool r21_map_called;
+@@ -131,16 +146,37 @@ static struct hrtimer r21_timer;
+ static DEFINE_SPINLOCK(r21_lock);
+ static u32 r21_tick;
+ static bool r21_active;
++
++/* Immediate previous boot snapshot */
+ static u32 r21_prev_hdr[R21_HDR_WORDS];
+ static u32 r21_prev[R21_NREC][R21_REC_WORDS];
+ static int r21_prev_state;	/* 0 none/invalid, 1 valid, -1 bad checksum */
+ static u32 r21_prev_bad;
+ static u32 r21_prev_cpu[R23_NCPU][R23_CPU_WORDS];
++
++/* Archived last long boot (>= 5000 ms) snapshot */
++static bool r25_long_valid;
++static u32 r25_long_hdr[R25_LONG_HDR_WORDS];
++static u32 r25_long_cpu[R23_NCPU][R23_CPU_WORDS];
++static u32 r25_long_rec[R25_LONG_NREC][R21_REC_WORDS];
++
+ static DEFINE_PER_CPU(struct hrtimer, r23_cpu_timer);
+ static DEFINE_PER_CPU(u32, r23_cpu_ticks);
+ static u32 r24_rst_stat, r24_inform2, r24_inform3;
+ static bool r24_rst_read;
+ 
++/* r25 PID 1 checkpoint counters */
++static atomic_t r25_pid1_exec_cnt = ATOMIC_INIT(0);
++static atomic_t r25_pid1_mount_cnt = ATOMIC_INIT(0);
++
++/* r25 TEST ONLY display bypass (15..90 s boot window) */
++static bool r25_disp_skip = true;
++module_param_named(disp_skip, r25_disp_skip, bool, 0444);
++#define R25_DISP_WIN_START_MS	15000
++#define R25_DISP_WIN_END_MS	90000
++static atomic_t r25_disp_bl_skips = ATOMIC_INIT(0);
++static atomic_t r25_disp_blank_skips = ATOMIC_INIT(0);
++
+ static inline u32 r21_rd(unsigned int word)
+ {
+ 	return readl(r21_base + word * 4);
+@@ -166,6 +202,33 @@ static u32 r21_rec_sum(u32 a, u32 b, u32 c)
+ 	return (a * 2654435761U) ^ (b * 40503U) ^ (c * 2246822519U) ^ 0x52544b31U;
+ }
+ 
++static u32 r23_cpu_sum(u32 cpu, u32 a, u32 b, u32 c)
++{
++	return (a * 2654435761U) ^ (b * 40503U) ^ (c * 2246822519U) ^
++	       (0x43323555U + cpu * 0x9e3779b9U);
++}
++
++static u32 r25_long_sum(const u32 *hdr,
++			const u32 cpu[R23_NCPU][R23_CPU_WORDS],
++			const u32 rec[R25_LONG_NREC][R21_REC_WORDS],
++			u32 nrec)
++{
++	u32 s = 0x5232354cU;
++	unsigned int i, j;
++
++	for (i = 0; i < PL_SUM; i++)
++		s = (s << 5) + s + hdr[i];
++	for (i = 0; i < R23_NCPU; i++)
++		for (j = 0; j < R23_CPU_WORDS; j++)
++			s = (s << 5) + s + cpu[i][j];
++	if (nrec > R25_LONG_NREC)
++		nrec = R25_LONG_NREC;
++	for (i = 0; i < nrec; i++)
++		for (j = 0; j < R21_REC_WORDS; j++)
++			s = (s << 5) + s + rec[i][j];
++	return s;
++}
++
+ /* header checksum of what is currently in RAM */
+ static bool r21_hdr_ok(u32 *h)
+ {
+@@ -198,6 +261,140 @@ static void r21_hdr_write(u32 boot)
+ 	r21_wr(H_MAGIC, h[H_MAGIC]);
+ }
+ 
++/* Load existing prev_long archive from RAM if valid */
++static bool __init r25_long_load_from_ram(void)
++{
++	unsigned int i, j, w;
++	u32 nrec;
++
++	for (i = 0; i < R25_LONG_HDR_WORDS; i++)
++		r25_long_hdr[i] = r21_rd(R25_LONG_WORD + i);
++	if (r25_long_hdr[PL_MAGIC] != R25_LONG_MAGIC ||
++	    r25_long_hdr[PL_VERSION] != R25_LONG_VERSION ||
++	    r25_long_hdr[PL_NREC] > R25_LONG_NREC)
++		return false;
++
++	nrec = r25_long_hdr[PL_NREC];
++	w = R25_LONG_WORD + R25_LONG_HDR_WORDS;
++	for (i = 0; i < R23_NCPU; i++) {
++		for (j = 0; j < R23_CPU_WORDS; j++)
++			r25_long_cpu[i][j] = r21_rd(w++);
++	}
++	for (i = 0; i < R25_LONG_NREC; i++) {
++		for (j = 0; j < R21_REC_WORDS; j++)
++			r25_long_rec[i][j] = (i < nrec) ? r21_rd(w++) : 0;
++	}
++	if (r25_long_hdr[PL_SUM] !=
++	    r25_long_sum(r25_long_hdr, r25_long_cpu, r25_long_rec, nrec))
++		return false;
++	return true;
++}
++
++/* Save prev_long archive into RAM (writing magic last) */
++static void __init r25_long_store_to_ram(void)
++{
++	unsigned int i, j, w;
++
++	/* Invalidate magic first so a torn update is never accepted */
++	r21_wr(R25_LONG_WORD + PL_MAGIC, 0);
++	for (i = 1; i < R25_LONG_HDR_WORDS; i++)
++		r21_wr(R25_LONG_WORD + i, r25_long_hdr[i]);
++	w = R25_LONG_WORD + R25_LONG_HDR_WORDS;
++	for (i = 0; i < R23_NCPU; i++)
++		for (j = 0; j < R23_CPU_WORDS; j++)
++			r21_wr(w++, r25_long_cpu[i][j]);
++	for (i = 0; i < R25_LONG_NREC; i++)
++		for (j = 0; j < R21_REC_WORDS; j++)
++			r21_wr(w++, r25_long_rec[i][j]);
++	r21_wr(R25_LONG_WORD + PL_MAGIC, r25_long_hdr[PL_MAGIC]);
++}
++
++/* If immediate prev boot ran >= R25_LONG_MIN_MS, archive it into prev_long */
++static void __init r25_maybe_archive_prev(void)
++{
++	u32 total, next, n, start, i;
++	u32 last_tick = 0, last_tick_ms = 0, bad = 0;
++	u32 max_cpu_ms = 0, stage_mask = 0, last_stage = 0;
++	u32 keep, rec_start;
++
++	if (r21_prev_state != 1)
++		return;
++
++	total = r21_prev_hdr[H_TOTAL];
++	next = r21_prev_hdr[H_NEXT];
++	n = total < R21_NREC ? total : R21_NREC;
++	start = total < R21_NREC ? 0 : next;
++
++	for (i = 0; i < n; i++) {
++		u32 idx = (start + i) % R21_NREC;
++		u32 a = r21_prev[idx][0], b = r21_prev[idx][1], c = r21_prev[idx][2];
++		u32 type = b >> 28;
++
++		if (r21_prev[idx][3] != r21_rec_sum(a, b, c)) {
++			bad++;
++			continue;
++		}
++		if (type == R21_MARK_TICK) {
++			last_tick_ms = a;
++			last_tick = b & 0x0fffffff;
++		} else if (type == R21_MARK_STAGE) {
++			u32 st = c & 0xff;
++
++			if (st < 32)
++				stage_mask |= (1u << st);
++			last_stage = st;
++		}
++	}
++
++	for (i = 0; i < R23_NCPU; i++) {
++		u32 cnt = r21_prev_cpu[i][0], ms = r21_prev_cpu[i][1];
++		u32 info = r21_prev_cpu[i][2], sum = r21_prev_cpu[i][3];
++
++		if ((cnt || ms) && sum == r23_cpu_sum(i, cnt, ms, info)) {
++			if (ms > max_cpu_ms)
++				max_cpu_ms = ms;
++		}
++	}
++
++	if (last_tick_ms < R25_LONG_MIN_MS && max_cpu_ms < R25_LONG_MIN_MS)
++		return;	/* short boot: preserve existing prev_long untouched */
++
++	memset(r25_long_hdr, 0, sizeof(r25_long_hdr));
++	memset(r25_long_rec, 0, sizeof(r25_long_rec));
++	memcpy(r25_long_cpu, r21_prev_cpu, sizeof(r25_long_cpu));
++
++	keep = n < R25_LONG_NREC ? n : R25_LONG_NREC;
++	rec_start = (start + (n - keep)) % R21_NREC;
++	for (i = 0; i < keep; i++) {
++		u32 idx = (rec_start + i) % R21_NREC;
++
++		r25_long_rec[i][0] = r21_prev[idx][0];
++		r25_long_rec[i][1] = r21_prev[idx][1];
++		r25_long_rec[i][2] = r21_prev[idx][2];
++		r25_long_rec[i][3] = r21_prev[idx][3];
++	}
++
++	r25_long_hdr[PL_MAGIC] = R25_LONG_MAGIC;
++	r25_long_hdr[PL_VERSION] = R25_LONG_VERSION;
++	r25_long_hdr[PL_BOOT] = r21_prev_hdr[H_BOOT];
++	r25_long_hdr[PL_TOTAL] = total;
++	r25_long_hdr[PL_LAST_TICK] = last_tick;
++	r25_long_hdr[PL_LAST_MS] = last_tick_ms > max_cpu_ms ? last_tick_ms : max_cpu_ms;
++	r25_long_hdr[PL_NREC] = keep;
++	r25_long_hdr[PL_BAD] = bad;
++	r25_long_hdr[PL_RST] = r21_prev_hdr[H_RST];
++	r25_long_hdr[PL_INFORM2] = r21_prev_hdr[H_INFORM2];
++	r25_long_hdr[PL_INFORM3] = r21_prev_hdr[H_INFORM3];
++	r25_long_hdr[PL_RSTFLAGS] = r21_prev_hdr[H_RSTFLAGS];
++	r25_long_hdr[PL_PERIOD] = r21_prev_hdr[H_PERIOD];
++	r25_long_hdr[PL_STAGEMASK] = stage_mask;
++	r25_long_hdr[PL_LASTSTAGE] = last_stage;
++	r25_long_hdr[PL_SUM] = r25_long_sum(r25_long_hdr, r25_long_cpu,
++					    r25_long_rec, keep);
++	r25_long_valid = true;
++	r25_long_store_to_ram();
++}
++
+ /* Append one record. Caller must hold r21_lock. */
+ static void r21_put(u32 type, u32 value)
+ {
+@@ -258,7 +455,7 @@ void n910u_r21_mark_blank(int blank_mode)
+ /* r24 */
+ void n910u_r24_mark_stage(int stage)
+ {
+-	r21_mark(R21_MARK_STAGE, (u32)stage);
++	r21_mark(R21_MARK_STAGE, (u32)(stage & 0xff));
+ }
+ 
+ void n910u_r24_mark_reboot(void)
+@@ -273,6 +470,104 @@ void n910u_r24_mark_reboot(void)
+ 	spin_unlock_irqrestore(&r21_lock, flags);
+ }
+ 
++/* r25: lightweight PID 1 early-init checkpoints */
++void n910u_r25_pid1_stage(int stage, u32 detail)
++{
++	u32 ms;
++
++	if (!r21_active || current->pid != 1)
++		return;
++	if (stage != R25_ST_PID1_EXIT) {
++		ms = (u32)ktime_to_ms(ktime_get_boottime());
++		if (ms >= 15000)
++			return;
++	}
++	r21_mark(R21_MARK_STAGE, (u32)(stage & 0xff) | ((detail & 0xff) << 8));
++}
++
++void n910u_r25_pid1_exec(const char *filename, int phase)
++{
++	u32 ms;
++	int seq;
++
++	if (!r21_active || current->pid != 1)
++		return;
++	ms = (u32)ktime_to_ms(ktime_get_boottime());
++	if (ms >= 15000)
++		return;
++	if (phase == 0) {
++		seq = atomic_inc_return(&r25_pid1_exec_cnt);
++		if (seq <= 8)
++			r21_mark(R21_MARK_STAGE,
++				 R25_ST_PID1_EXEC | ((u32)(seq & 0xff) << 8));
++	} else {
++		seq = atomic_read(&r25_pid1_exec_cnt);
++		if (seq <= 8)
++			r21_mark(R21_MARK_STAGE,
++				 (phase == 1 ? R25_ST_PID1_EXEC_OK : R25_ST_PID1_EXEC_ERR) |
++				 ((u32)(seq & 0xff) << 8));
++	}
++}
++
++void n910u_r25_pid1_mount(const char *dir, const char *type)
++{
++	u32 ms;
++	int seq;
++
++	if (!r21_active || current->pid != 1)
++		return;
++	ms = (u32)ktime_to_ms(ktime_get_boottime());
++	if (ms >= 15000)
++		return;
++	seq = atomic_inc_return(&r25_pid1_mount_cnt);
++	if (seq <= 8)
++		r21_mark(R21_MARK_STAGE,
++			 R25_ST_PID1_MOUNT | ((u32)(seq & 0xff) << 8));
++}
++
++/* r25: TEST ONLY display transition guard during 15..90 s boot window */
++int n910u_r25_disp_should_skip_bl(int brightness)
++{
++	u32 ms;
++	int cnt;
++
++	if (!r25_disp_skip)
++		return false;
++	ms = (u32)ktime_to_ms(ktime_get_boottime());
++	if (ms < R25_DISP_WIN_START_MS || ms >= R25_DISP_WIN_END_MS)
++		return false;
++	cnt = atomic_inc_return(&r25_disp_bl_skips);
++	if (cnt <= 16) {
++		r21_mark(R21_MARK_STAGE,
++			 R25_ST_DISP_SKIP_BL | ((u32)(brightness & 0xff) << 8));
++		pr_info("R25DISP: skipped panel brightness=%d at %u ms (window %u..%u ms, count=%d)\n",
++			brightness, ms, R25_DISP_WIN_START_MS,
++			R25_DISP_WIN_END_MS, cnt);
++	}
++	return true;
++}
++
++int n910u_r25_disp_should_skip_blank(int blank_mode)
++{
++	u32 ms;
++	int cnt;
++
++	if (!r25_disp_skip)
++		return false;
++	ms = (u32)ktime_to_ms(ktime_get_boottime());
++	if (ms < R25_DISP_WIN_START_MS || ms >= R25_DISP_WIN_END_MS)
++		return false;
++	cnt = atomic_inc_return(&r25_disp_blank_skips);
++	if (cnt <= 16) {
++		r21_mark(R21_MARK_STAGE,
++			 R25_ST_DISP_SKIP_BLANK | ((u32)(blank_mode & 0xff) << 8));
++		pr_info("R25DISP: skipped s3c_fb_blank=%d at %u ms (window %u..%u ms, count=%d)\n",
++			blank_mode, ms, R25_DISP_WIN_START_MS,
++			R25_DISP_WIN_END_MS, cnt);
++	}
++	return true;
++}
++
+ static void __init r24_read_reset_reason(void)
+ {
+ 	r24_rst_stat = __raw_readl(EXYNOS_RST_STAT);
+@@ -360,12 +655,6 @@ void __init n910u_r22_map_io(void)
+ 	r21_map_called = true;
+ }
+ 
+-static u32 r23_cpu_sum(u32 cpu, u32 a, u32 b, u32 c)
+-{
+-	return (a * 2654435761U) ^ (b * 40503U) ^ (c * 2246822519U) ^
+-	       (0x43323555U + cpu * 0x9e3779b9U);
+-}
+-
+ /* Runs on CPU cpu only (its own timer, STARTING or init). */
+ static void r23_cpu_update(unsigned int cpu)
+ {
+@@ -421,15 +710,12 @@ static int r23_cpu_notify(struct notifier_block *nb, unsigned long action,
+ 
+ 	switch (action & ~CPU_TASKS_FROZEN) {
+ 	case CPU_STARTING:
+-		/* called on the new CPU, before it is set online */
+ 		r23_cpu_timer_start(NULL);
+ 		break;
+ 	case CPU_DYING:
+-		/* called on the dying CPU, interrupts disabled */
+ 		r23_cpu_timer_stop(NULL);
+ 		break;
+ 	case CPU_ONLINE:
+-		/* safety net if STARTING was missed */
+ 		if (cpu_online(cpu))
+ 			smp_call_function_single(cpu, r23_cpu_timer_start, NULL, 1);
+ 		break;
+@@ -445,11 +731,6 @@ static void __init r23_start_percpu(void)
+ {
+ 	int cpu;
+ 
+-	/*
+-	 * Register first, then start timers on CPUs already online, with
+-	 * hotplug locked so no CPU goes up or down in between. CPUs that come
+-	 * online later start their timer from CPU_STARTING.
+-	 */
+ 	cpu_notifier_register_begin();
+ 	__register_cpu_notifier(&r23_cpu_nb);
+ 	for_each_online_cpu(cpu)
+@@ -463,8 +744,11 @@ static int __init r21_early_init(void)
+ 	unsigned int i;
+ 	int ret;
+ 
++	BUILD_BUG_ON(R21_HDR_WORDS + R21_NREC * R21_REC_WORDS > R23_TABLE_WORD);
++	BUILD_BUG_ON(R23_TABLE_WORD + R23_NCPU * R23_CPU_WORDS > R25_LONG_WORD);
++	BUILD_BUG_ON(R25_LONG_WORD + R25_LONG_WORDS > R21_WORDS);
++
+ 	ret = memblock_is_region_reserved(R21_PA, R21_SIZE);
+-	/* r22: mapped earlier by n910u_r22_map_io() */
+ 	r24_read_reset_reason();
+ 	if (!r21_map_called || !r21_base) {
+ 		pr_info("R24RST: this boot RST_STAT=0x%08x INFORM2=0x%08x INFORM3=0x%08x\n",
+@@ -477,6 +761,9 @@ static int __init r21_early_init(void)
+ 	pr_info("R21ALIVE: mapped 0x%lx -> 0x%08lx (static uncached, size 0x%lx)\n",
+ 		R21_PA, (unsigned long)r21_base, R21_SIZE);
+ 
++	/* r25: first read any previously archived long boot */
++	r25_long_valid = r25_long_load_from_ram();
++
+ 	if (r21_hdr_ok(h)) {
+ 		memcpy(r21_prev_hdr, h, sizeof(h));
+ 		for (i = 0; i < R21_NREC; i++) {
+@@ -488,12 +775,10 @@ static int __init r21_early_init(void)
+ 			r21_prev[i][3] = r21_rd(w + 3);
+ 		}
+ 		r21_prev_state = 1;
+-		/* r24: copy reset info saved by the previous boot before the header is rewritten */
+ 		r21_prev_hdr[H_RST] = r21_rd(H_RST);
+ 		r21_prev_hdr[H_INFORM2] = r21_rd(H_INFORM2);
+ 		r21_prev_hdr[H_INFORM3] = r21_rd(H_INFORM3);
+ 		r21_prev_hdr[H_RSTFLAGS] = r21_rd(H_RSTFLAGS);
+-		r21_hdr_write(h[H_BOOT] + 1);
+ 		for (i = 0; i < R23_NCPU; i++) {
+ 			unsigned int w = R23_TABLE_WORD + i * R23_CPU_WORDS;
+ 
+@@ -502,6 +787,9 @@ static int __init r21_early_init(void)
+ 			r21_prev_cpu[i][2] = r21_rd(w + 2);
+ 			r21_prev_cpu[i][3] = r21_rd(w + 3);
+ 		}
++		/* r25: archive prev boot into prev_long if >= 5000 ms */
++		r25_maybe_archive_prev();
++		r21_hdr_write(h[H_BOOT] + 1);
+ 	} else {
+ 		r21_prev_state = (h[H_MAGIC] == R21_MAGIC) ? -1 : 0;
+ 		r21_prev_bad = h[H_MAGIC];
+@@ -509,8 +797,8 @@ static int __init r21_early_init(void)
+ 	}
+ 	r21_put(R21_MARK_START, 0);
+ 	r24_store_reset_reason();
+-	/* r23: clear the per-CPU table for this boot */
+-	for (i = R23_TABLE_WORD; i < R21_SIZE / 4; i++)
++	/* r23/r25: clear ONLY the active per-CPU table (do NOT touch prev_long!) */
++	for (i = R23_TABLE_WORD; i < R25_LONG_WORD; i++)
+ 		r21_wr(i, 0);
+ 
+ 	hrtimer_init(&r21_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+@@ -519,12 +807,15 @@ static int __init r21_early_init(void)
+ 	hrtimer_start(&r21_timer, ktime_set(0, R21_PERIOD_MS * NSEC_PER_MSEC),
+ 		      HRTIMER_MODE_REL);
+ 	r23_start_percpu();
+-	pr_info("R21ALIVE: recorder started, RAM 0x%lx size 0x%lx slots %u, every %d ms, reserved %d, prev state %d\n",
++	pr_info("R21ALIVE: recorder started, RAM 0x%lx size 0x%lx slots %u, every %d ms, reserved %d, prev state %d, prev_long %d\n",
+ 		R21_PA, R21_SIZE, (unsigned int)R21_NREC, R21_PERIOD_MS, ret,
+-		r21_prev_state);
+-	pr_info("R23CPU: per-CPU timers started, online now %u, table at word %u, version %u\n",
++		r21_prev_state, r25_long_valid ? 1 : 0);
++	pr_info("R23CPU: per-CPU timers started, online now %u, table at word %u, prev_long at word %u, version %u\n",
+ 		(unsigned int)num_online_cpus(), (unsigned int)R23_TABLE_WORD,
+-		(unsigned int)R21_VERSION);
++		(unsigned int)R25_LONG_WORD, (unsigned int)R21_VERSION);
++	pr_info("R25DISP: boot-window display skip %s (%u..%u ms)\n",
++		r25_disp_skip ? "ENABLED" : "disabled",
++		R25_DISP_WIN_START_MS, R25_DISP_WIN_END_MS);
+ 	r24_print_rst("this boot", r24_rst_stat, r24_inform2, r24_inform3, 0);
+ 	return 0;
+ }
+@@ -544,18 +835,68 @@ static const char *r21_type_name(u32 t)
+ 
+ static const char *r24_stage_name(u32 v)
+ {
+-	switch (v) {
+-	case R24_ST_LATE:	return "late_initcall";
+-	case R24_ST_KINIT:	return "kernel_init";
+-	case R24_ST_RUNINIT:	return "exec /init";
+-	case R24_ST_SWREBOOT:	return "software reboot";
+-	case R24_ST_GPU_HELD:	return "G3D held awake";
+-	case R24_ST_GPU_REL:	return "G3D hold released";
+-	case R24_ST_GPU_NOG3D:	return "GPU device not found";
++	switch (v & 0xff) {
++	case R24_ST_LATE:		return "late_initcall";
++	case R24_ST_KINIT:		return "kernel_init";
++	case R24_ST_RUNINIT:		return "exec /init";
++	case R24_ST_SWREBOOT:		return "software reboot";
++	case R25_ST_PID1_EXEC:		return "pid1 do_execve";
++	case R25_ST_PID1_EXEC_OK:	return "pid1 do_execve ok";
++	case R25_ST_PID1_MOUNT:		return "pid1 mount";
++	case R25_ST_PID1_SEL_START:	return "pid1 selinux_load start";
++	case R25_ST_PID1_SEL_END:	return "pid1 selinux_load end";
++	case R25_ST_PID1_EXIT:		return "pid1 do_exit";
++	case R25_ST_DISP_SKIP_BL:	return "R25DISP skip brightness";
++	case R25_ST_DISP_SKIP_BLANK:	return "R25DISP skip fb_blank";
++	case R25_ST_PID1_EXEC_ERR:	return "pid1 do_execve err";
+ 	}
+ 	return "unknown";
+ }
+ 
++static void r21_print_record(const char *tag, u32 a, u32 b, u32 c)
++{
++	u32 type = b >> 28;
++
++	if (type == R21_MARK_TICK) {
++		pr_info("R21ALIVE %s: t=%u.%03u tick=%u cpu=%u online=%u\n",
++			tag, a / 1000, a % 1000, b & 0x0fffffff,
++			(c >> 16) & 0xf, (c >> 20) & 0xf);
++	} else if (type == R21_MARK_STAGE) {
++		u32 st = c & 0xff;
++		u32 det = (c >> 8) & 0xff;
++
++		pr_info("R21ALIVE %s: t=%u.%03u mark stage %u (%s) detail=%u tick=%u cpu=%u online=%u\n",
++			tag, a / 1000, a % 1000, st, r24_stage_name(st), det,
++			b & 0x0fffffff, (c >> 16) & 0xf, (c >> 20) & 0xf);
++	} else {
++		pr_info("R21ALIVE %s: t=%u.%03u mark %s value=%d tick=%u cpu=%u online=%u\n",
++			tag, a / 1000, a % 1000, r21_type_name(type),
++			type == R21_MARK_BRIGHT ? (int)(s16)(c & 0xffff) :
++			(type == R21_MARK_BLANK ? (int)(c & 0xffff) : 0),
++			b & 0x0fffffff, (c >> 16) & 0xf, (c >> 20) & 0xf);
++	}
++}
++
++static void r21_print_cpu_table(const char *tag,
++				const u32 cpu_tbl[R23_NCPU][R23_CPU_WORDS])
++{
++	unsigned int i;
++
++	for (i = 0; i < R23_NCPU; i++) {
++		u32 cnt = cpu_tbl[i][0], ms = cpu_tbl[i][1];
++		u32 info = cpu_tbl[i][2], sum = cpu_tbl[i][3];
++
++		if (!cnt && !ms && !info && !sum) {
++			pr_info("R21ALIVE %s cpu%u: never ran\n", tag, i);
++			continue;
++		}
++		pr_info("R21ALIVE %s cpu%u: ticks=%u last_ms=%u last=%u.%03u jiffies=%u online=%u %s\n",
++			tag, i, cnt, ms, ms / 1000, ms % 1000, info & 0x0fffffff,
++			info >> 28,
++			sum == r23_cpu_sum(i, cnt, ms, info) ? "checksum ok" : "BAD checksum");
++	}
++}
++
+ static void r21_print_prev(void)
+ {
+ 	u32 total, next, n, start, i, printed = 0, bad = 0;
+@@ -566,7 +907,7 @@ static void r21_print_prev(void)
+ 		return;
+ 	}
+ 	if (r21_prev_state < 0) {
+-		pr_info("R21ALIVE prev: header magic found but checksum bad, ignored\n");
++		pr_info("R21ALIVE prev: header magic found but checksum/version mismatch, ignored\n");
+ 		return;
+ 	}
+ 	total = r21_prev_hdr[H_TOTAL];
+@@ -575,12 +916,10 @@ static void r21_print_prev(void)
+ 	start = total < R21_NREC ? 0 : next;
+ 	pr_info("R21ALIVE prev: boot counter %u, records written %u, kept %u, period %u ms\n",
+ 		r21_prev_hdr[H_BOOT], total, n, r21_prev_hdr[H_PERIOD]);
+-	/* r24: reset reason of the previous boot (read at its start) */
+ 	r24_print_rst("previous boot started with", r21_prev_hdr[H_RST],
+ 		      r21_prev_hdr[H_INFORM2], r21_prev_hdr[H_INFORM3],
+ 		      r21_prev_hdr[H_RSTFLAGS]);
+ 
+-	/* Pass 1: summary of ticks and markers. */
+ 	for (i = 0; i < n; i++) {
+ 		u32 idx = (start + i) % R21_NREC;
+ 		u32 a = r21_prev[idx][0], b = r21_prev[idx][1], c = r21_prev[idx][2];
+@@ -598,22 +937,8 @@ static void r21_print_prev(void)
+ 	pr_info("R21ALIVE prev: last valid tick %u at %u ms, bad records %u\n",
+ 		last_tick, last_tick_ms, bad);
+ 
+-	/* r23: per-CPU liveness summary */
+-	for (i = 0; i < R23_NCPU; i++) {
+-		u32 cnt = r21_prev_cpu[i][0], ms = r21_prev_cpu[i][1];
+-		u32 info = r21_prev_cpu[i][2], sum = r21_prev_cpu[i][3];
+-
+-		if (!cnt && !ms && !info && !sum) {
+-			pr_info("R21ALIVE prev cpu%u: never ran\n", i);
+-			continue;
+-		}
+-		pr_info("R21ALIVE prev cpu%u: ticks=%u last_ms=%u last=%u.%03u jiffies=%u online=%u %s\n",
+-			i, cnt, ms, ms / 1000, ms % 1000, info & 0x0fffffff,
+-			info >> 28,
+-			sum == r23_cpu_sum(i, cnt, ms, info) ? "checksum ok" : "BAD checksum");
+-	}
++	r21_print_cpu_table("prev", r21_prev_cpu);
+ 
+-	/* Pass 2: print records, newest R21_PRINT_MAX if there are more. */
+ 	if (n > R21_PRINT_MAX) {
+ 		start = (start + (n - R21_PRINT_MAX)) % R21_NREC;
+ 		n = R21_PRINT_MAX;
+@@ -621,93 +946,60 @@ static void r21_print_prev(void)
+ 	for (i = 0; i < n; i++) {
+ 		u32 idx = (start + i) % R21_NREC;
+ 		u32 a = r21_prev[idx][0], b = r21_prev[idx][1], c = r21_prev[idx][2];
+-		u32 type = b >> 28;
+ 
+ 		if (r21_prev[idx][3] != r21_rec_sum(a, b, c)) {
+ 			pr_info("R21ALIVE prev: slot %u bad checksum\n", idx);
+ 			continue;
+ 		}
+ 		printed++;
+-		if (type == R21_MARK_TICK)
+-			pr_info("R21ALIVE prev: t=%u.%03u tick=%u cpu=%u online=%u\n",
+-				a / 1000, a % 1000, b & 0x0fffffff,
+-				(c >> 16) & 0xf, (c >> 20) & 0xf);
+-		else if (type == R21_MARK_STAGE)
+-			pr_info("R21ALIVE prev: t=%u.%03u mark stage %u (%s) tick=%u cpu=%u online=%u\n",
+-				a / 1000, a % 1000, c & 0xffff, r24_stage_name(c & 0xffff),
+-				b & 0x0fffffff, (c >> 16) & 0xf, (c >> 20) & 0xf);
+-		else
+-			pr_info("R21ALIVE prev: t=%u.%03u mark %s value=%d tick=%u cpu=%u online=%u\n",
+-				a / 1000, a % 1000, r21_type_name(type),
+-				type == R21_MARK_BRIGHT ? (int)(s16)(c & 0xffff) :
+-				(type == R21_MARK_BLANK ? (int)(c & 0xffff) : 0),
+-				b & 0x0fffffff, (c >> 16) & 0xf, (c >> 20) & 0xf);
++		r21_print_record("prev", a, b, c);
+ 	}
+ 	pr_info("R21ALIVE prev: end, printed %u records\n", printed);
+ }
+ 
+-static int __init r21_late_print(void)
++static void r25_print_prev_long(void)
+ {
+-	if (r21_base)
+-		r21_print_prev();
+-	n910u_r24_mark_stage(R24_ST_LATE);
+-	return 0;
+-}
+-late_initcall(r21_late_print);
++	u32 i, nrec, printed = 0;
+ 
+-/*
+- * r24 TEST ONLY boot fix: keep the Mali GPU (14ac0000.mali, in the pd-g3d
+- * power domain) from being runtime-suspended until 120 s after kernel start,
+- * then drop the reference. One extra runtime PM usage count on the Mali
+- * platform device: runtime suspend is refused while it is held, and the
+- * Mali driver's own power on/off requests are unchanged otherwise.
+- * Set n910u_r24.gpu_hold=0 on the command line to disable.
+- */
+-static bool r24_gpu_hold = true;
+-module_param_named(gpu_hold, r24_gpu_hold, bool, 0444);
+-static struct device *r24_mali_dev;
+-static struct delayed_work r24_gpu_release_work;
+-#define R24_GPU_HOLD_MS	120000
+-
+-static void r24_gpu_release(struct work_struct *work)
+-{
+-	if (!r24_mali_dev)
++	if (!r25_long_valid) {
++		pr_info("R21ALIVE prev_long: none\n");
+ 		return;
+-	pm_runtime_put_sync(r24_mali_dev);
+-	put_device(r24_mali_dev);
+-	r24_mali_dev = NULL;
+-	n910u_r24_mark_stage(R24_ST_GPU_REL);
+-	pr_info("R24GPU: GPU hold released at %u ms\n",
+-		(u32)ktime_to_ms(ktime_get_boottime()));
++	}
++	nrec = r25_long_hdr[PL_NREC];
++	if (nrec > R25_LONG_NREC)
++		nrec = R25_LONG_NREC;
++
++	pr_info("R21ALIVE prev_long: boot counter %u, records written %u, saved_tail %u, period %u ms, last_tick %u at %u ms, bad %u, stage_mask 0x%08x, last_stage %u (%s)\n",
++		r25_long_hdr[PL_BOOT], r25_long_hdr[PL_TOTAL], nrec,
++		r25_long_hdr[PL_PERIOD], r25_long_hdr[PL_LAST_TICK],
++		r25_long_hdr[PL_LAST_MS], r25_long_hdr[PL_BAD],
++		r25_long_hdr[PL_STAGEMASK], r25_long_hdr[PL_LASTSTAGE],
++		r24_stage_name(r25_long_hdr[PL_LASTSTAGE]));
++	r24_print_rst("prev_long boot started with", r25_long_hdr[PL_RST],
++		      r25_long_hdr[PL_INFORM2], r25_long_hdr[PL_INFORM3],
++		      r25_long_hdr[PL_RSTFLAGS]);
++	r21_print_cpu_table("prev_long", r25_long_cpu);
++
++	for (i = 0; i < nrec; i++) {
++		u32 a = r25_long_rec[i][0], b = r25_long_rec[i][1], c = r25_long_rec[i][2];
++
++		if (r25_long_rec[i][3] != r21_rec_sum(a, b, c)) {
++			pr_info("R21ALIVE prev_long: slot %u bad checksum\n", i);
++			continue;
++		}
++		printed++;
++		r21_print_record("prev_long", a, b, c);
++	}
++	pr_info("R21ALIVE prev_long: end, printed %u records\n", printed);
+ }
+ 
+-static int __init r24_gpu_hold_init(void)
++static int __init r21_late_print(void)
+ {
+-	struct device *dev;
+-	int usage, status, ret;
+-	u32 now = (u32)ktime_to_ms(ktime_get_boottime());
+-
+-	if (!r24_gpu_hold) {
+-		pr_info("R24GPU: gpu_hold=0, GPU runtime PM unchanged\n");
+-		return 0;
+-	}
+-	dev = bus_find_device_by_name(&platform_bus_type, NULL, "14ac0000.mali");
+-	if (!dev) {
+-		n910u_r24_mark_stage(R24_ST_GPU_NOG3D);
+-		pr_info("R24GPU: 14ac0000.mali not found, nothing held\n");
+-		return 0;
++	if (r21_base) {
++		r21_print_prev();
++		r25_print_prev_long();
+ 	}
+-	r24_mali_dev = dev;
+-	usage = atomic_read(&dev->power.usage_count);
+-	status = dev->power.runtime_status;
+-	ret = pm_runtime_get_sync(dev);
+-	n910u_r24_mark_stage(R24_ST_GPU_HELD);
+-	pr_info("R24GPU: GPU held awake from %u ms until %d ms: usage before %d, runtime status before %d (0 active, 2 suspended), get_sync ret %d, usage now %d, status now %d\n",
+-		now, R24_GPU_HOLD_MS, usage, status, ret,
+-		atomic_read(&dev->power.usage_count), dev->power.runtime_status);
+-	INIT_DELAYED_WORK(&r24_gpu_release_work, r24_gpu_release);
+-	schedule_delayed_work(&r24_gpu_release_work,
+-			      msecs_to_jiffies(now < R24_GPU_HOLD_MS ? R24_GPU_HOLD_MS - now : 1000));
++	n910u_r24_mark_stage(R24_ST_LATE);
+ 	return 0;
+ }
+-late_initcall(r24_gpu_hold_init);
++late_initcall(r21_late_print);
+diff --git a/drivers/video/exynos/decon_display/decon_fb.c b/drivers/video/exynos/decon_display/decon_fb.c
+index c985f095c71..423e91efd62 100644
+--- a/drivers/video/exynos/decon_display/decon_fb.c
++++ b/drivers/video/exynos/decon_display/decon_fb.c
+@@ -1,4 +1,5 @@
+ extern void n910u_r21_mark_blank(int blank_mode);
++extern int n910u_r25_disp_should_skip_blank(int blank_mode);
+ /* linux/drivers/decon_display/decon-fb.c
+  *
+  * Copyright 2013-2015 Samsung Electronics
+@@ -986,6 +987,9 @@ static int s3c_fb_blank(int blank_mode, struct fb_info *info)
+ 	dev_info(sfb->dev, "+%s: %d\n", __func__, blank_mode);
+ 	/* N910U r21 TEST BUILD ONLY: record framebuffer blank/unblank */
+ 	n910u_r21_mark_blank(blank_mode);
++	/* N910U r25 TEST ONLY: skip fb_blank during 15..90 s boot window */
++	if (n910u_r25_disp_should_skip_blank(blank_mode))
++		return 0;
+ 	save_decon_operation_time(OPS_CALL_FB_BLANK_IN);
+ 
+ #ifdef CONFIG_USE_VSYNC_SKIP
+diff --git a/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c b/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c
+index 9727802881f..e0498053765 100644
+--- a/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c
++++ b/drivers/video/exynos/panels/s6e3ha2_mipi_lcd.c
+@@ -1,4 +1,5 @@
+ extern void n910u_r21_mark_brightness(int brightness);
++extern int n910u_r25_disp_should_skip_bl(int brightness);
+ /* drivers/video/decon_display/s6e3ha2_mipi_lcd.c
+  *
+  * Samsung SoC MIPI LCD driver.
+@@ -1442,6 +1443,10 @@ static int s6e3ha2_set_brightness(struct backlight_device *bd)
+ 		return -EINVAL;
+ 	}
+ 
++	/* N910U r25 TEST ONLY: skip panel brightness write during 15..90 s boot window */
++	if (n910u_r25_disp_should_skip_bl(brightness))
++		return 0;
++
+ 	if (lcd->ldi_enable) {
+ 		ret = update_brightness(lcd, 0);
+ 		if (ret < 0) {
+diff --git a/fs/exec.c b/fs/exec.c
+index 8ae78d9ece7..853ba5c5083 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -1605,6 +1605,8 @@ out:
+ /*
+  * sys_execve() executes a new program.
+  */
++extern void n910u_r25_pid1_exec(const char *filename, int phase);
++
+ static int do_execve_common(const char *filename,
+ 				struct user_arg_ptr argv,
+ 				struct user_arg_ptr envp)
+@@ -1616,6 +1618,10 @@ static int do_execve_common(const char *filename,
+ 	int retval;
+ 	const struct cred *cred = current_cred();
+ 
++	/* N910U r25 TEST ONLY: record PID 1 execve entry */
++	if (unlikely(current->pid == 1))
++		n910u_r25_pid1_exec(filename, 0);
++
+ 	/*
+ 	 * We move the actual failure in case of RLIMIT_NPROC excess from
+ 	 * set*uid() to execve() because too many poorly written programs
+@@ -1702,6 +1708,9 @@ static int do_execve_common(const char *filename,
+ 	free_bprm(bprm);
+ 	if (displaced)
+ 		put_files_struct(displaced);
++	/* N910U r25 TEST ONLY: record PID 1 execve success */
++	if (unlikely(current->pid == 1))
++		n910u_r25_pid1_exec(filename, 1);
+ 	return retval;
+ 
+ out:
+@@ -1728,6 +1737,9 @@ out_files:
+ 	if (displaced)
+ 		reset_files_struct(displaced);
+ out_ret:
++	/* N910U r25 TEST ONLY: record PID 1 execve error */
++	if (unlikely(current->pid == 1))
++		n910u_r25_pid1_exec(filename, 2);
+ 	return retval;
+ }
+ 
+diff --git a/fs/namespace.c b/fs/namespace.c
+index 2e0e452bc0b..85c7f29d8d1 100644
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -2588,6 +2588,8 @@ struct dentry *mount_subtree(struct vfsmount *mnt, const char *name)
+ }
+ EXPORT_SYMBOL(mount_subtree);
+ 
++extern void n910u_r25_pid1_mount(const char *dir, const char *type);
++
+ SYSCALL_DEFINE5(mount, char __user *, dev_name, char __user *, dir_name,
+ 		char __user *, type, unsigned long, flags, void __user *, data)
+ {
+@@ -2615,6 +2617,10 @@ SYSCALL_DEFINE5(mount, char __user *, dev_name, char __user *, dir_name,
+ 	if (ret < 0)
+ 		goto out_data;
+ 
++	/* N910U r25 TEST ONLY: record early PID 1 mounts */
++	if (unlikely(current->pid == 1))
++		n910u_r25_pid1_mount(kernel_dir->name, kernel_type);
++
+ 	ret = do_mount(kernel_dev, kernel_dir->name, kernel_type, flags,
+ 		(void *) data_page);
+ 
+diff --git a/kernel/exit.c b/kernel/exit.c
+index 4a7a67e5d26..be90f10806c 100644
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -713,6 +713,8 @@ static void check_stack_usage(void)
+ static inline void check_stack_usage(void) {}
+ #endif
+ 
++extern void n910u_r25_pid1_stage(int stage, u32 detail);
++
+ void do_exit(long code)
+ {
+ 	struct task_struct *tsk = current;
+@@ -726,6 +728,9 @@ void do_exit(long code)
+ 		panic("Aiee, killing interrupt handler!");
+ 	if (unlikely(!tsk->pid))
+ 		panic("Attempted to kill the idle task!");
++	/* N910U r25 TEST ONLY: record if PID 1 ever exits */
++	if (unlikely(tsk->pid == 1))
++		n910u_r25_pid1_stage(13, (u32)(code & 0xff));
+ 
+ 	/*
+ 	 * If do_exit is called because this processes oopsed, it's possible
+diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
+index 3356431a3d7..7d0068e058b 100644
+--- a/security/selinux/selinuxfs.c
++++ b/security/selinux/selinuxfs.c
+@@ -532,6 +532,8 @@ static const struct file_operations sel_policy_ops = {
+ 	.llseek		= generic_file_llseek,
+ };
+ 
++extern void n910u_r25_pid1_stage(int stage, u32 detail);
++
+ static ssize_t sel_write_load(struct file *file, const char __user *buf,
+ 			      size_t count, loff_t *ppos)
+ 
+@@ -563,7 +565,12 @@ static ssize_t sel_write_load(struct file *file, const char __user *buf,
+ 	if (copy_from_user(data, buf, count) != 0)
+ 		goto out;
+ 
++	/* N910U r25 TEST ONLY: record PID 1 SELinux policy load start/end */
++	if (unlikely(current->pid == 1))
++		n910u_r25_pid1_stage(11, 0);
+ 	length = security_load_policy(data, count);
++	if (unlikely(current->pid == 1))
++		n910u_r25_pid1_stage(12, length ? 1 : 0);
+ 	if (length)
+ 		goto out;
+ 
+-- 
+2.47.3
+
