@@ -8,6 +8,14 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r30 (2026-12-23, r4-permissive build): 8-core early init + safe late_initcall big-core offline + cpu_cooling fix - TEST ONLY
+
+On top of the r29 tree (665ea114f49). Keeps R29IDLE (all-CPU WFI-only), R29PD (runtime power domains always on), R29PC (per-CPU PC/LR/cpsr/pid/comm snapshot), CP15 ADFSR/AIFSR, R27SEL (kernel-forced SELinux permissive), BPF_JIT disabled, CPD=0, idle_clock_down=0, R24RST, R21ALIVE + prev_long, R23CPU, R26FAULT, R27ABT, R28ABT, and PID 1 early-init stage markers 8..13. Remove before release.
+
+| Patch | Commit | What it does | Why | Risk |
+|---|---|---|---|---|
+| kernel/samsung/universal5433/test-only-r30/0001-exynos5433-r30-TEST-ONLY-8-core-early-init-safe-late.patch | kernel 19afdba5460 | (1) Reverts the early `setup_max_cpus = 4` clamp in `init/main.c` so all 8 CPUs (0-7) boot and initialize `CMU_EGL`, `exynos_cpufreq_init`, `dm_cpu_hotplug_init`, `exynos_thermal`, and HMP normally. (2) Fixes an inverted return-value check in `drivers/thermal/cpu_cooling.c:441` (`if (cpufreq_get_policy(&policy, i)) continue;` instead of `!cpufreq_get_policy`), preventing uninitialized stack reads when a CPU has no cpufreq policy. (3) In `kernel/cpu.c`, gates the big-core `_cpu_up()` block on `r30_block_big_up` and adds `late_initcall_sync(r30_offline_big_cores)` to set `r30_block_big_up = true` and safely offline CPUs 7..4 via `cpu_down()` right before `/init` starts (logging `R30CPU:`). | r29 reboot-looped at the Samsung Logo before `/data` mount because clamping `setup_max_cpus=4` left the EAGLE big cluster unpowered while `exynos5_cpufreq_CA15_init()` still accessed `CMU_EGL` registers, `dm_cpu_hotplug_init()` failed on `cpufreq_cpu_get(4)`, and `cpu_cooling.c` hit its inverted check. Booting all 8 CPUs through early init and offlining CPUs 7..4 at `late_initcall_sync` cleanly tests little-core-only Android boot + `R29IDLE` + `R29PD` + `R29PC`/`ADFSR`/`AIFSR`. | Low: uses standard `cpu_down(7..4)` (same mechanism as Exynos `dm_cpu_hotplug` `CMD_BIG_OUT`) after all early drivers have initialized; TEST ONLY build. |
+
 ## test-only-r29 (2026-12-23, r3-permissive build): 4 little cores only + all-CPU WFI + PD always-on + R29PC & ADFSR/AIFSR - TEST ONLY
 
 On top of the r28 tree (214546620b9). Keeps R27SEL (kernel-forced SELinux permissive), BPF_JIT disabled, R28IDLE (CPD=0, idle_clock_down=0), R24RST, R21ALIVE + prev_long, R23CPU, R26FAULT, R27ABT, R28ABT, and PID 1 early-init stage markers 8..13. Remove before release.

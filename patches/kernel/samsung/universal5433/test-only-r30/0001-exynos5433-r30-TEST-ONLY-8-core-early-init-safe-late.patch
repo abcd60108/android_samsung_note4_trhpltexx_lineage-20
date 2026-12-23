@@ -1,0 +1,110 @@
+From 19afdba546083be077eae0e79def0cf532721cb4 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 23 Dec 2026 15:14:55 +0800
+Subject: [PATCH] exynos5433: r30 TEST ONLY - 8-core early init + safe
+ late_initcall big-core offline + cpu_cooling fix
+
+TEST ONLY on top of r29 (665ea114f49).
+
+Fixes the r29 Samsung-Logo reboot loop caused by capping setup_max_cpus=4 before CMU_EGL/cpufreq/thermal/hotplug initialization:
+1. Revert early setup_max_cpus=4 clamp in init/main.c so all 8 CPUs (0-7) boot and initialize CMU_EGL, exynos_cpufreq_init, dm_cpu_hotplug, exynos_thermal, and HMP normally.
+2. Fix inverted cpufreq_get_policy() return check in drivers/thermal/cpu_cooling.c:441 (returns 0 on success, -EINVAL on failure; previous '!cpufreq_get_policy' skipped valid policies and read uninitialized stack policy when a CPU was offline).
+3. In kernel/cpu.c, gate the big-core _cpu_up() block on r30_block_big_up and add late_initcall_sync(r30_offline_big_cores) to set r30_block_big_up=true and safely offline CPUs 7..4 via cpu_down() right before /init starts (logging R30CPU:).
+Keeps R29IDLE (all-CPU WFI-only), R29PD (runtime power domains always on), R29PC (per-CPU PC/LR/cpsr/pid/comm snapshots), CP15 ADFSR/AIFSR, R27SEL (forced permissive), BPF_JIT off, CPD=0, idle_clock_down=0, R24RST, R21ALIVE + prev_long, R23CPU, R26FAULT, R27ABT, R28ABT.
+---
+ drivers/thermal/cpu_cooling.c |  2 +-
+ init/main.c                   |  8 --------
+ kernel/cpu.c                  | 34 +++++++++++++++++++++++++++++++---
+ 3 files changed, 32 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/thermal/cpu_cooling.c b/drivers/thermal/cpu_cooling.c
+index 389e607cda4..0f21846ba48 100644
+--- a/drivers/thermal/cpu_cooling.c
++++ b/drivers/thermal/cpu_cooling.c
+@@ -438,7 +438,7 @@ cpufreq_cooling_register(const struct cpumask *clip_cpus)
+ 	/* Verify that all the clip cpus have same freq_min, freq_max limit */
+ 	for_each_cpu(i, clip_cpus) {
+ 		/* continue if cpufreq policy not found and not return error */
+-		if (!cpufreq_get_policy(&policy, i))
++		if (cpufreq_get_policy(&policy, i))
+ 			continue;
+ 		if (min == 0 && max == 0) {
+ 			min = policy.cpuinfo.min_freq;
+diff --git a/init/main.c b/init/main.c
+index b3253077cc5..a6c312c84cd 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -983,14 +983,6 @@ static noinline void __init kernel_init_freeable(void)
+ 
+ 	cad_pid = task_pid(current);
+ 
+-#ifdef CONFIG_SMP
+-	/* N910U r29 TEST ONLY: cap to 4 little cores (CPUs 0-3), immune to bootloader cmdline */
+-	if (setup_max_cpus > 4) {
+-		pr_info("R29CPU: capping setup_max_cpus %u -> 4 (CPUs 0-3 little cores only)\n",
+-			setup_max_cpus);
+-		setup_max_cpus = 4;
+-	}
+-#endif
+ 	smp_prepare_cpus(setup_max_cpus);
+ 
+ 	do_pre_smp_initcalls();
+diff --git a/kernel/cpu.c b/kernel/cpu.c
+index 3ba6160a4e3..64fb632cb4f 100644
+--- a/kernel/cpu.c
++++ b/kernel/cpu.c
+@@ -391,6 +391,8 @@ EXPORT_SYMBOL(cpu_down);
+ #endif /*CONFIG_HOTPLUG_CPU*/
+ 
+ /* Requires cpu_add_remove_lock to be held */
++static bool r30_block_big_up;
++
+ static int __cpuinit _cpu_up(unsigned int cpu, int tasks_frozen)
+ {
+ 	int ret, nr_calls = 0;
+@@ -398,9 +400,9 @@ static int __cpuinit _cpu_up(unsigned int cpu, int tasks_frozen)
+ 	unsigned long mod = tasks_frozen ? CPU_TASKS_FROZEN : 0;
+ 	struct task_struct *idle;
+ 
+-	/* N910U r29 TEST ONLY: block onlining Cortex-A57 big cores (CPUs 4-7) */
+-	if (cpu >= 4) {
+-		pr_info_ratelimited("R29CPU: blocked cpu_up(%u) (little cores only)\n", cpu);
++	/* N910U r30 TEST ONLY: block big cores (CPUs 4-7) after late_initcall_sync offline */
++	if (r30_block_big_up && cpu >= 4) {
++		pr_info_ratelimited("R30CPU: blocked cpu_up(%u) (little cores only)\n", cpu);
+ 		return -EPERM;
+ 	}
+ 
+@@ -819,3 +821,29 @@ void idle_notifier_call_chain(unsigned long val)
+ 	atomic_notifier_call_chain(&idle_notifier, val, NULL);
+ }
+ EXPORT_SYMBOL_GPL(idle_notifier_call_chain);
++
++#ifdef CONFIG_HOTPLUG_CPU
++/* N910U r30 TEST ONLY: after all 8 CPUs finish early boot init (CMU_EGL,
++ * exynos_cpufreq, dm_cpu_hotplug, thermal, HMP), safely offline big cores
++ * 7..4 before /init starts and block subsequent big-core cpu_up(). */
++static int __init r30_offline_big_cores(void)
++{
++	int cpu, ret;
++
++	r30_block_big_up = true;
++	for (cpu = 7; cpu >= 4; cpu--) {
++		if (!cpu_online(cpu))
++			continue;
++		ret = cpu_down(cpu);
++		pr_info("R30CPU: offline cpu%d ret=%d\n", cpu, ret);
++	}
++	{
++		char buf[32];
++		cpulist_scnprintf(buf, sizeof(buf), cpu_online_mask);
++		pr_info("R30CPU: big cores offlined before init, online=%s (count=%u)\n",
++			buf, num_online_cpus());
++	}
++	return 0;
++}
++late_initcall_sync(r30_offline_big_cores);
++#endif
+-- 
+2.47.3
+
