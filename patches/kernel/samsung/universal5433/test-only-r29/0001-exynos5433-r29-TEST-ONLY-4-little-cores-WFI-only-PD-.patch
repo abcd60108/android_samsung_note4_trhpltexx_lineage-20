@@ -1,0 +1,427 @@
+From 665ea114f491f042218641e1dbdd8f10ab76db8e Mon Sep 17 00:00:00 2001
+From: N910U LOS20 port <n910u-port@localhost>
+Date: Wed, 23 Dec 2026 08:01:27 +0800
+Subject: [PATCH] exynos5433: r29 TEST ONLY - 4 little cores, WFI-only, PD
+ always-on, R29PC + ADFSR/AIFSR
+
+TEST ONLY breakthrough build on top of r28 (214546620b9).
+
+1. R29CPU (4 little cores only, CPUs 0-3): clamp setup_max_cpus to 4 in init/main.c before smp_prepare_cpus() (immune to bootloader cmdline) and reject cpu >= 4 in kernel/cpu.c _cpu_up() with -EPERM (blocks init.universal5433.rc writing 1 to cpu4/online and dm_cpu_hotplug). Add cpufreq_get_policy() return check in drivers/thermal/exynos_thermal.c for CA15. All 8 observed FSR=0x1406 aborts (r25-r28) hit big cores 4-7 exclusively.
+2. R29IDLE (all-CPU WFI-only): in cpuidle-exynos5433.c, force exynos_enter_c2() and exynos_enter_lowpower() to fall back to WFI (C1) for ALL CPUs (0-7), eliminating all SMC_CMD_SHUTDOWN / C2 / AFTR / LPA power-gating.
+3. R29PD (keep all Exynos power domains ON at runtime): return -EBUSY from exynos_genpd_power_off() in pm_domains.c so genpd keeps every power domain (pd-disp, pd-g3d, pd-aud, pd-gscl, pd-mfc, etc.) active cleanly without clock/BTS teardown, eliminating runtime power-domain AXI interconnect hangs during phase 500-550.
+4. R29PC + CP15 ADFSR/AIFSR in n910u-r21-alive.c (version 6, prev_long v4, strictly within 8 KiB / 2048 words, BUILD_BUG_ON verified): record per-CPU interrupted PC/LR/CPSR/PID/comm4 on every 50 ms hrtimer tick (archived in prev_long) and capture ARMv7 CP15 ADFSR/AIFSR on every external abort in R28ABT/R27ABT.
+Keeps R27SEL (forced permissive), BPF_JIT off, R28IDLE, R24RST, R21ALIVE + prev_long, R23CPU, R26FAULT, R27ABT, R28ABT, PID 1 stages 8..13.
+---
+ arch/arm/mach-exynos/cpuidle-exynos5433.c |  13 ++-
+ arch/arm/mach-exynos/n910u-r21-alive.c    | 121 ++++++++++++++++++----
+ arch/arm/mach-exynos/pm_domains.c         |   5 +
+ drivers/thermal/exynos_thermal.c          |   5 +-
+ init/main.c                               |   8 ++
+ kernel/cpu.c                              |   6 ++
+ 6 files changed, 133 insertions(+), 25 deletions(-)
+
+diff --git a/arch/arm/mach-exynos/cpuidle-exynos5433.c b/arch/arm/mach-exynos/cpuidle-exynos5433.c
+index 518b52066fa..9e749750862 100644
+--- a/arch/arm/mach-exynos/cpuidle-exynos5433.c
++++ b/arch/arm/mach-exynos/cpuidle-exynos5433.c
+@@ -912,6 +912,11 @@ static int exynos_enter_lowpower(struct cpuidle_device *dev,
+ 	int new_index = index;
+ 	int enter_mode;
+ 
++	/* N910U r29 TEST ONLY: all-CPU WFI-only cpuidle (disable AFTR/LPA/DSTOP) */
++	(void)new_index;
++	(void)enter_mode;
++	return exynos_enter_idle(dev, drv, 0);
++
+ 	/* This mode only can be entered when other core's are offline */
+ 	if (num_online_cpus() > 1)
+ 		goto idle;
+@@ -1036,11 +1041,8 @@ static int exynos_enter_c2(struct cpuidle_device *dev,
+ 	unsigned int cpuid = smp_processor_id();
+ 	unsigned long flags = 0;
+ 
+-	/* N910U r28 TEST ONLY: never power-gate Cortex-A57 big cores (CPUs 4-7) via C2/SMC;
+-	 * fall back to WFI (C1) to prevent big-core FSR=0x1406 / CCI-400 coherency lockups. */
+-	if (cpuid & 0x4) {
+-		return exynos_enter_idle(dev, drv, 0);
+-	}
++	/* N910U r29 TEST ONLY: all-CPU WFI-only cpuidle (disable C2/SMC power-gating on all CPUs) */
++	return exynos_enter_idle(dev, drv, 0);
+ 
+ #ifdef CONFIG_SEC_PM
+ 	if (!(enable_mask & ENABLE_C2))
+@@ -1226,6 +1228,7 @@ static int __init exynos_init_cpuidle(void)
+ 	exynos_idle_clock_down(true, KFC);
+ #endif
+ 
++	pr_info("R29IDLE: all-CPU WFI-only cpuidle active (C2/AFTR/LPA disabled)\n");
+ 	pr_info("R28IDLE: big-core C2 power-down disabled, CPD=%d, idle_clock_down=%d\n",
+ #if defined(CONFIG_EXYNOS_CLUSTER_POWER_DOWN)
+ 		1,
+diff --git a/arch/arm/mach-exynos/n910u-r21-alive.c b/arch/arm/mach-exynos/n910u-r21-alive.c
+index 007c6cfd93e..d57c5ad3d6a 100644
+--- a/arch/arm/mach-exynos/n910u-r21-alive.c
++++ b/arch/arm/mach-exynos/n910u-r21-alive.c
+@@ -48,6 +48,7 @@
+ #include <linux/sched.h>
+ #include <linux/atomic.h>
+ #include <asm/ptrace.h>
++#include <asm/irq_regs.h>
+ #include <mach/regs-pmu.h>
+ 
+ /* r22: static uncached mapping, same method as Samsung sec_log */
+@@ -59,7 +60,7 @@
+ #define R21_SIZE	0x2000UL
+ #define R21_WORDS	(R21_SIZE / 4)		/* 2048 words */
+ #define R21_MAGIC	0x52323141		/* "R21A" */
+-#define R21_VERSION	5			/* r27: R27ABT added */
++#define R21_VERSION	6			/* r29: R29PC + ADFSR/AIFSR */
+ #define R21_PERIOD_MS	50
+ #define R21_HDR_WORDS	16
+ #define R21_REC_WORDS	4
+@@ -68,9 +69,17 @@
+ #define R23_NCPU	8
+ #define R23_CPU_WORDS	4
+ 
+-/* r27: data abort record for any task / kernel mode (12 words) */
++/* r29: per-CPU PC/LR/CPSR/PID/comm4 snapshot (8 CPUs x 5 words = 40 words) */
++#define R29_PC_WORDS	5
++#define P_PC		0
++#define P_LR		1
++#define P_CPSR		2
++#define P_PID		3
++#define P_COMM		4
++
++/* r27/r29: data abort record for any task / kernel mode (14 words, incl. ADFSR/AIFSR) */
+ #define R27_ABT_MAGIC		0x52323741	/* "R27A" */
+-#define R27_ABT_WORDS		12
++#define R27_ABT_WORDS		14
+ #define A_MAGIC		0
+ #define A_COUNT		1
+ #define A_PID		2
+@@ -82,7 +91,9 @@
+ #define A_CPSR		8
+ #define A_INFO		9	/* cpu bits 0..3, user_mode bit 4, fs bits 8..15, imprecise bit 16 */
+ #define A_MS		10
+-#define A_SUM		11
++#define A_ADFSR		11
++#define A_AIFSR		12
++#define A_SUM		13
+ 
+ /* r26: PID 1 fault / exit / panic context block (16 words) */
+ #define R26_FAULT_MAGIC		0x52323646	/* "R26F" */
+@@ -109,18 +120,20 @@
+ 
+ /* r25/r26: prev_long archive at the end of the 8 KiB region (176 words) */
+ #define R25_LONG_MAGIC		0x5232354c	/* "R25L" */
+-#define R25_LONG_VERSION	3
++#define R25_LONG_VERSION	4
+ #define R25_LONG_HDR_WORDS	16
+-#define R25_LONG_NREC		25
++#define R25_LONG_NREC		16
+ #define R25_LONG_WORDS		(R25_LONG_HDR_WORDS + R23_NCPU * R23_CPU_WORDS + \
++				 R23_NCPU * R29_PC_WORDS + \
+ 				 R26_FAULT_WORDS + R27_ABT_WORDS + \
+ 				 R25_LONG_NREC * R21_REC_WORDS)
+-#define R25_LONG_WORD		(R21_WORDS - R25_LONG_WORDS)	/* 1872 */
++#define R25_LONG_WORD		(R21_WORDS - R25_LONG_WORDS)	/* 1866 */
+ #define R25_LONG_MIN_MS		5000
+ 
+-#define R23_TABLE_WORD		(R25_LONG_WORD - R23_NCPU * R23_CPU_WORDS) /* 1840 */
+-#define R26_FAULT_WORD		(R23_TABLE_WORD - R26_FAULT_WORDS) /* 1824 */
+-#define R27_ABT_WORD		(R26_FAULT_WORD - R27_ABT_WORDS) /* 1812 */
++#define R23_TABLE_WORD		(R25_LONG_WORD - R23_NCPU * R23_CPU_WORDS) /* 1834 */
++#define R29_PC_WORD		(R23_TABLE_WORD - R23_NCPU * R29_PC_WORDS) /* 1794 */
++#define R26_FAULT_WORD		(R29_PC_WORD - R26_FAULT_WORDS) /* 1778 */
++#define R27_ABT_WORD		(R26_FAULT_WORD - R27_ABT_WORDS) /* 1764 */ /* 1812 */
+ #define R21_NREC		((R27_ABT_WORD - R21_HDR_WORDS) / R21_REC_WORDS) /* 449 */
+ #define R21_PRINT_MAX		449
+ 
+@@ -196,6 +209,7 @@ static u32 r21_prev[R21_NREC][R21_REC_WORDS];
+ static int r21_prev_state;	/* 0 none/invalid, 1 valid, -1 bad checksum */
+ static u32 r21_prev_bad;
+ static u32 r21_prev_cpu[R23_NCPU][R23_CPU_WORDS];
++static u32 r29_prev_pc[R23_NCPU][R29_PC_WORDS];
+ static u32 r26_prev_fault[R26_FAULT_WORDS];
+ static u32 r27_prev_abt[R27_ABT_WORDS];
+ 
+@@ -203,6 +217,7 @@ static u32 r27_prev_abt[R27_ABT_WORDS];
+ static bool r25_long_valid;
+ static u32 r25_long_hdr[R25_LONG_HDR_WORDS];
+ static u32 r25_long_cpu[R23_NCPU][R23_CPU_WORDS];
++static u32 r25_long_pc[R23_NCPU][R29_PC_WORDS];
+ static u32 r25_long_fault[R26_FAULT_WORDS];
+ static u32 r25_long_abt[R27_ABT_WORDS];
+ static u32 r25_long_rec[R25_LONG_NREC][R21_REC_WORDS];
+@@ -270,6 +285,7 @@ static u32 r27_abt_sum(const u32 *a)
+ 
+ static u32 r25_long_sum(const u32 *hdr,
+ 			const u32 cpu[R23_NCPU][R23_CPU_WORDS],
++			const u32 pc[R23_NCPU][R29_PC_WORDS],
+ 			const u32 fault[R26_FAULT_WORDS],
+ 			const u32 abt[R27_ABT_WORDS],
+ 			const u32 rec[R25_LONG_NREC][R21_REC_WORDS],
+@@ -283,6 +299,9 @@ static u32 r25_long_sum(const u32 *hdr,
+ 	for (i = 0; i < R23_NCPU; i++)
+ 		for (j = 0; j < R23_CPU_WORDS; j++)
+ 			s = (s << 5) + s + cpu[i][j];
++	for (i = 0; i < R23_NCPU; i++)
++		for (j = 0; j < R29_PC_WORDS; j++)
++			s = (s << 5) + s + pc[i][j];
+ 	for (i = 0; i < R26_FAULT_WORDS; i++)
+ 		s = (s << 5) + s + fault[i];
+ 	for (i = 0; i < R27_ABT_WORDS; i++)
+@@ -346,6 +365,10 @@ static bool __init r25_long_load_from_ram(void)
+ 		for (j = 0; j < R23_CPU_WORDS; j++)
+ 			r25_long_cpu[i][j] = r21_rd(w++);
+ 	}
++	for (i = 0; i < R23_NCPU; i++) {
++		for (j = 0; j < R29_PC_WORDS; j++)
++			r25_long_pc[i][j] = r21_rd(w++);
++	}
+ 	for (i = 0; i < R26_FAULT_WORDS; i++)
+ 		r25_long_fault[i] = r21_rd(w++);
+ 	for (i = 0; i < R27_ABT_WORDS; i++)
+@@ -355,8 +378,8 @@ static bool __init r25_long_load_from_ram(void)
+ 			r25_long_rec[i][j] = (i < nrec) ? r21_rd(w++) : 0;
+ 	}
+ 	if (r25_long_hdr[PL_SUM] !=
+-	    r25_long_sum(r25_long_hdr, r25_long_cpu, r25_long_fault, r25_long_abt,
+-			 r25_long_rec, nrec))
++	    r25_long_sum(r25_long_hdr, r25_long_cpu, r25_long_pc,
++			 r25_long_fault, r25_long_abt, r25_long_rec, nrec))
+ 		return false;
+ 	return true;
+ }
+@@ -374,6 +397,9 @@ static void __init r25_long_store_to_ram(void)
+ 	for (i = 0; i < R23_NCPU; i++)
+ 		for (j = 0; j < R23_CPU_WORDS; j++)
+ 			r21_wr(w++, r25_long_cpu[i][j]);
++	for (i = 0; i < R23_NCPU; i++)
++		for (j = 0; j < R29_PC_WORDS; j++)
++			r21_wr(w++, r25_long_pc[i][j]);
+ 	for (i = 0; i < R26_FAULT_WORDS; i++)
+ 		r21_wr(w++, r25_long_fault[i]);
+ 	for (i = 0; i < R27_ABT_WORDS; i++)
+@@ -437,6 +463,7 @@ static void __init r25_maybe_archive_prev(void)
+ 	memset(r25_long_hdr, 0, sizeof(r25_long_hdr));
+ 	memset(r25_long_rec, 0, sizeof(r25_long_rec));
+ 	memcpy(r25_long_cpu, r21_prev_cpu, sizeof(r25_long_cpu));
++	memcpy(r25_long_pc, r29_prev_pc, sizeof(r25_long_pc));
+ 	memcpy(r25_long_fault, r26_prev_fault, sizeof(r25_long_fault));
+ 	memcpy(r25_long_abt, r27_prev_abt, sizeof(r25_long_abt));
+ 
+@@ -467,8 +494,8 @@ static void __init r25_maybe_archive_prev(void)
+ 	r25_long_hdr[PL_STAGEMASK] = stage_mask;
+ 	r25_long_hdr[PL_LASTSTAGE] = last_stage;
+ 	r25_long_hdr[PL_SUM] = r25_long_sum(r25_long_hdr, r25_long_cpu,
+-					    r25_long_fault, r25_long_abt,
+-					    r25_long_rec, keep);
++					    r25_long_pc, r25_long_fault,
++					    r25_long_abt, r25_long_rec, keep);
+ 	r25_long_valid = true;
+ 	r25_long_store_to_ram();
+ }
+@@ -745,15 +772,24 @@ void n910u_r27_record_abort(unsigned long addr, unsigned int fsr,
+ 		    (user_mode(regs) ? (1u << 4) : 0) |
+ 		    (fs << 8) | (fs == 0x16 ? (1u << 16) : 0);
+ 	a[A_MS] = (u32)ktime_to_ms(ktime_get_boottime());
++	{
++		u32 adfsr = 0, aifsr = 0;
++
++		asm volatile("mrc p15, 0, %0, c5, c1, 0" : "=r"(adfsr));
++		asm volatile("mrc p15, 0, %0, c5, c1, 1" : "=r"(aifsr));
++		a[A_ADFSR] = adfsr;
++		a[A_AIFSR] = aifsr;
++	}
+ 	a[A_SUM] = r27_abt_sum(a);
+ 	r21_wr(R27_ABT_WORD + A_MAGIC, 0);
+ 	for (i = 1; i < R27_ABT_WORDS; i++)
+ 		r21_wr(R27_ABT_WORD + i, a[i]);
+ 	r21_wr(R27_ABT_WORD + A_MAGIC, a[A_MAGIC]);
+ 	if (a[A_COUNT] <= 8) {
+-		printk(KERN_ALERT "R28ABT: live count=%u pid=%d comm=%s fsr=0x%08x fs=0x%02x far=0x%08x pc=0x%08x lr=0x%08x cpu=%u mode=%s ms=%u\n",
++		printk(KERN_ALERT "R28ABT: live count=%u pid=%d comm=%s fsr=0x%08x fs=0x%02x far=0x%08x pc=0x%08x lr=0x%08x adfsr=0x%08x aifsr=0x%08x cpu=%u mode=%s ms=%u\n",
+ 		       a[A_COUNT], (int)a[A_PID], comm, a[A_FSR], fs,
+-		       a[A_FAR], a[A_PC], a[A_LR], (unsigned)(a[A_INFO] & 0xf),
++		       a[A_FAR], a[A_PC], a[A_LR], a[A_ADFSR], a[A_AIFSR],
++		       (unsigned)(a[A_INFO] & 0xf),
+ 		       (a[A_INFO] & (1u << 4)) ? "user" : "kern", a[A_MS]);
+ 	}
+ }
+@@ -860,6 +896,19 @@ static void r23_cpu_update(unsigned int cpu)
+ 	r21_wr(w + 1, ms);
+ 	r21_wr(w + 2, info);
+ 	r21_wr(w + 3, r23_cpu_sum(cpu, cnt, ms, info));
++	{
++		struct pt_regs *regs = get_irq_regs();
++		const char *comm = current ? current->comm : "?";
++		u32 pw = R29_PC_WORD + cpu * R29_PC_WORDS;
++		u32 c4 = (u32)(u8)comm[0] | ((u32)(u8)comm[1] << 8) |
++			 ((u32)(u8)comm[2] << 16) | ((u32)(u8)comm[3] << 24);
++
++		r21_wr(pw + P_PC, regs ? (u32)regs->ARM_pc : 0);
++		r21_wr(pw + P_LR, regs ? (u32)regs->ARM_lr : 0);
++		r21_wr(pw + P_CPSR, regs ? (u32)regs->ARM_cpsr : 0);
++		r21_wr(pw + P_PID, current ? (u32)current->pid : 0xffffffffU);
++		r21_wr(pw + P_COMM, c4);
++	}
+ }
+ 
+ static enum hrtimer_restart r23_cpu_timer_fn(struct hrtimer *t)
+@@ -936,7 +985,8 @@ static int __init r21_early_init(void)
+ 
+ 	BUILD_BUG_ON(R21_HDR_WORDS + R21_NREC * R21_REC_WORDS > R27_ABT_WORD);
+ 	BUILD_BUG_ON(R27_ABT_WORD + R27_ABT_WORDS > R26_FAULT_WORD);
+-	BUILD_BUG_ON(R26_FAULT_WORD + R26_FAULT_WORDS > R23_TABLE_WORD);
++	BUILD_BUG_ON(R26_FAULT_WORD + R26_FAULT_WORDS > R29_PC_WORD);
++	BUILD_BUG_ON(R29_PC_WORD + R23_NCPU * R29_PC_WORDS > R23_TABLE_WORD);
+ 	BUILD_BUG_ON(R23_TABLE_WORD + R23_NCPU * R23_CPU_WORDS > R25_LONG_WORD);
+ 	BUILD_BUG_ON(R25_LONG_WORD + R25_LONG_WORDS > R21_WORDS);
+ 
+@@ -977,11 +1027,15 @@ static int __init r21_early_init(void)
+ 			r27_prev_abt[i] = r21_rd(R27_ABT_WORD + i);
+ 		for (i = 0; i < R23_NCPU; i++) {
+ 			unsigned int w = R23_TABLE_WORD + i * R23_CPU_WORDS;
++			unsigned int pw = R29_PC_WORD + i * R29_PC_WORDS;
++			unsigned int j;
+ 
+ 			r21_prev_cpu[i][0] = r21_rd(w);
+ 			r21_prev_cpu[i][1] = r21_rd(w + 1);
+ 			r21_prev_cpu[i][2] = r21_rd(w + 2);
+ 			r21_prev_cpu[i][3] = r21_rd(w + 3);
++			for (j = 0; j < R29_PC_WORDS; j++)
++				r29_prev_pc[i][j] = r21_rd(pw + j);
+ 		}
+ 		/* r25: archive prev boot into prev_long if >= 5000 ms */
+ 		r25_maybe_archive_prev();
+@@ -1102,13 +1156,40 @@ static void r27_print_abt(const char *tag, const u32 a[R27_ABT_WORDS])
+ 			if (comm[k] && (comm[k] < 0x20 || comm[k] > 0x7e))
+ 				comm[k] = '?';
+ 	}
+-	pr_info("R27ABT: %s count=%u pid=%d comm=%s fsr=0x%08x fs=0x%02x far=0x%08x pc=0x%08x lr=0x%08x cpsr=0x%08x cpu=%u mode=%s imprecise_ext=%u ms=%u\n",
++	pr_info("R27ABT: %s count=%u pid=%d comm=%s fsr=0x%08x fs=0x%02x far=0x%08x pc=0x%08x lr=0x%08x cpsr=0x%08x adfsr=0x%08x aifsr=0x%08x cpu=%u mode=%s imprecise_ext=%u ms=%u\n",
+ 		tag, a[A_COUNT], (int)a[A_PID], comm, a[A_FSR],
+ 		(a[A_INFO] >> 8) & 0xff, a[A_FAR], a[A_PC], a[A_LR], a[A_CPSR],
+-		a[A_INFO] & 0xf, (a[A_INFO] & (1u << 4)) ? "user" : "kernel",
++		a[A_ADFSR], a[A_AIFSR], a[A_INFO] & 0xf,
++		(a[A_INFO] & (1u << 4)) ? "user" : "kernel",
+ 		(a[A_INFO] >> 16) & 1, a[A_MS]);
+ }
+ 
++static void r29_print_pc_table(const char *tag,
++			       const u32 cpu_tbl[R23_NCPU][R23_CPU_WORDS],
++			       const u32 pc_tbl[R23_NCPU][R29_PC_WORDS])
++{
++	unsigned int i;
++
++	for (i = 0; i < R23_NCPU; i++) {
++		char comm[5];
++		int k;
++
++		if (!cpu_tbl[i][0] && !cpu_tbl[i][1])
++			continue;
++		comm[0] = pc_tbl[i][P_COMM] & 0xff;
++		comm[1] = (pc_tbl[i][P_COMM] >> 8) & 0xff;
++		comm[2] = (pc_tbl[i][P_COMM] >> 16) & 0xff;
++		comm[3] = (pc_tbl[i][P_COMM] >> 24) & 0xff;
++		comm[4] = 0;
++		for (k = 0; k < 4; k++)
++			if (comm[k] && (comm[k] < 0x20 || comm[k] > 0x7e))
++				comm[k] = '?';
++		pr_info("R29PC: %s cpu=%u pc=0x%08x lr=0x%08x cpsr=0x%08x pid=%d comm=%s\n",
++			tag, i, pc_tbl[i][P_PC], pc_tbl[i][P_LR], pc_tbl[i][P_CPSR],
++			(int)pc_tbl[i][P_PID], comm);
++	}
++}
++
+ static void r21_print_cpu_table(const char *tag,
+ 				const u32 cpu_tbl[R23_NCPU][R23_CPU_WORDS])
+ {
+@@ -1172,6 +1253,7 @@ static void r21_print_prev(void)
+ 	r26_print_fault("prev", r26_prev_fault);
+ 	r27_print_abt("prev", r27_prev_abt);
+ 	r21_print_cpu_table("prev", r21_prev_cpu);
++	r29_print_pc_table("prev", r21_prev_cpu, r29_prev_pc);
+ 
+ 	if (n > R21_PRINT_MAX) {
+ 		start = (start + (n - R21_PRINT_MAX)) % R21_NREC;
+@@ -1215,6 +1297,7 @@ static void r25_print_prev_long(void)
+ 	r26_print_fault("prev_long", r25_long_fault);
+ 	r27_print_abt("prev_long", r25_long_abt);
+ 	r21_print_cpu_table("prev_long", r25_long_cpu);
++	r29_print_pc_table("prev_long", r25_long_cpu, r25_long_pc);
+ 
+ 	for (i = 0; i < nrec; i++) {
+ 		u32 a = r25_long_rec[i][0], b = r25_long_rec[i][1], c = r25_long_rec[i][2];
+diff --git a/arch/arm/mach-exynos/pm_domains.c b/arch/arm/mach-exynos/pm_domains.c
+index accef7e8706..a66cdda7218 100644
+--- a/arch/arm/mach-exynos/pm_domains.c
++++ b/arch/arm/mach-exynos/pm_domains.c
+@@ -208,6 +208,11 @@ static int exynos_genpd_power_off(struct generic_pm_domain *genpd)
+ 	struct exynos_pm_domain *pd = container_of(genpd, struct exynos_pm_domain, genpd);
+ 	int ret;
+ 
++	/* N910U r29 TEST ONLY: keep all Exynos power domains ON at runtime
++	 * (returning -EBUSY keeps genpd active cleanly without clock/BTS teardown). */
++	pr_info_once("R29PD: runtime power-domain power-off disabled (keeping all domains on)\n");
++	return -EBUSY;
++
+ 	if (unlikely(!pd->off)) {
+ 		pr_err(PM_DOMAIN_PREFIX "%s can't support power off!\n", genpd->name);
+ 		return -EINVAL;
+diff --git a/drivers/thermal/exynos_thermal.c b/drivers/thermal/exynos_thermal.c
+index 06e80fc534e..5eeaeb1d7b9 100644
+--- a/drivers/thermal/exynos_thermal.c
++++ b/drivers/thermal/exynos_thermal.c
+@@ -314,7 +314,10 @@ static int exynos_bind(struct thermal_zone_device *thermal,
+ 
+ 			level = cpufreq_cooling_get_level(CA7_POLICY_CORE, clip_data->freq_clip_max_kfc);
+ 		} else if (cluster_idx == CA15) {
+-			cpufreq_get_policy(&policy, CA15_POLICY_CORE);
++			if (cpufreq_get_policy(&policy, CA15_POLICY_CORE)) {
++				thermal->cooling_dev_en = false;
++				return 0;
++			}
+ 
+ 			if (clip_data->freq_clip_max > policy.max) {
+ 				pr_warn("%s: throttling freq(%d) is greater than policy max(%d)\n", __func__, clip_data->freq_clip_max, policy.max);
+diff --git a/init/main.c b/init/main.c
+index a6c312c84cd..b3253077cc5 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -983,6 +983,14 @@ static noinline void __init kernel_init_freeable(void)
+ 
+ 	cad_pid = task_pid(current);
+ 
++#ifdef CONFIG_SMP
++	/* N910U r29 TEST ONLY: cap to 4 little cores (CPUs 0-3), immune to bootloader cmdline */
++	if (setup_max_cpus > 4) {
++		pr_info("R29CPU: capping setup_max_cpus %u -> 4 (CPUs 0-3 little cores only)\n",
++			setup_max_cpus);
++		setup_max_cpus = 4;
++	}
++#endif
+ 	smp_prepare_cpus(setup_max_cpus);
+ 
+ 	do_pre_smp_initcalls();
+diff --git a/kernel/cpu.c b/kernel/cpu.c
+index 52e9e9feae5..3ba6160a4e3 100644
+--- a/kernel/cpu.c
++++ b/kernel/cpu.c
+@@ -398,6 +398,12 @@ static int __cpuinit _cpu_up(unsigned int cpu, int tasks_frozen)
+ 	unsigned long mod = tasks_frozen ? CPU_TASKS_FROZEN : 0;
+ 	struct task_struct *idle;
+ 
++	/* N910U r29 TEST ONLY: block onlining Cortex-A57 big cores (CPUs 4-7) */
++	if (cpu >= 4) {
++		pr_info_ratelimited("R29CPU: blocked cpu_up(%u) (little cores only)\n", cpu);
++		return -EPERM;
++	}
++
+ 	cpu_hotplug_begin();
+ 	sec_debug_task_log_msg(cpu, "cpu_up+");
+ 
+-- 
+2.47.3
+
