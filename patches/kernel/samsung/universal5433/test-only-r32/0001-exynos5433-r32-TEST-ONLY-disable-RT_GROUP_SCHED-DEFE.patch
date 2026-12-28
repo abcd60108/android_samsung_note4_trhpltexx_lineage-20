@@ -1,0 +1,641 @@
+From e8fe54a8f960afc9c0a4e8d1c0528b435fcfe1de Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@local>
+Date: Mon, 28 Dec 2026 23:29:32 +0800
+Subject: [PATCH] exynos5433: r32 TEST ONLY - disable RT_GROUP_SCHED &
+ DEFERRED_INITCALLS, fix MFC non-DRM path, drop R19INT/R20CPU
+
+---
+ arch/arm/configs/lineage_trhpltexx_defconfig  |   4 +-
+ drivers/cpufreq/exynos-mp-cpufreq.c           | 148 ------------------
+ drivers/devfreq/exynos5_bus_int.c             |  88 +----------
+ drivers/devfreq/exynos5_bus_mif.c             |  74 +--------
+ drivers/media/platform/exynos/mfc/s5p_mfc.c   |  68 ++------
+ .../media/platform/exynos/mfc/s5p_mfc_ctrl.c  |   2 +-
+ kernel/sched/rt.c                             |   4 +-
+ 7 files changed, 23 insertions(+), 365 deletions(-)
+
+diff --git a/arch/arm/configs/lineage_trhpltexx_defconfig b/arch/arm/configs/lineage_trhpltexx_defconfig
+index 3accb5e54..8fdc07403 100644
+--- a/arch/arm/configs/lineage_trhpltexx_defconfig
++++ b/arch/arm/configs/lineage_trhpltexx_defconfig
+@@ -110,7 +110,7 @@ CONFIG_RESOURCE_COUNTERS=y
+ CONFIG_CGROUP_SCHED=y
+ CONFIG_FAIR_GROUP_SCHED=y
+ # CONFIG_CFS_BANDWIDTH is not set
+-CONFIG_RT_GROUP_SCHED=y
++# CONFIG_RT_GROUP_SCHED is not set
+ # CONFIG_BLK_CGROUP is not set
+ # CONFIG_CHECKPOINT_RESTORE is not set
+ CONFIG_NAMESPACES=y
+@@ -174,7 +174,7 @@ CONFIG_COMPAT_BRK=y
+ # CONFIG_SLAB is not set
+ CONFIG_SLUB=y
+ # CONFIG_SLOB is not set
+-CONFIG_DEFERRED_INITCALLS=y
++# CONFIG_DEFERRED_INITCALLS is not set
+ CONFIG_PROFILING=y
+ CONFIG_TRACEPOINTS=y
+ # CONFIG_OPROFILE is not set
+diff --git a/drivers/cpufreq/exynos-mp-cpufreq.c b/drivers/cpufreq/exynos-mp-cpufreq.c
+index 70fd9c108..9f80a3cce 100644
+--- a/drivers/cpufreq/exynos-mp-cpufreq.c
++++ b/drivers/cpufreq/exynos-mp-cpufreq.c
+@@ -719,124 +719,6 @@ unsigned int g_cpufreq;
+ unsigned int g_kfcfreq;
+ unsigned int g_clamp_cpufreqs[CA_END];
+ 
+-/*
+- * N910U r20 TEST BUILD ONLY: hold the big cluster (CA15/A57) at 1200 MHz and the
+- * little cluster (CA7/A53) at 800 MHz from cpufreq init until 120 s after boot.
+- * Both are middle levels of the ranges this device allows (big 700-1900 MHz,
+- * little 400-1300 MHz, from the r19 boot log), with the normal ASV voltage.
+- *
+- * Every request that reaches exynos_target() (governor, PM QoS boot floor and
+- * ceiling, thermal/IPA clamp, sysfs) is replaced by the pin value after all of
+- * those limits and before the frequency table lookup, so nothing can overwrite
+- * it. cpufreq core skips a request equal to policy->cur, so a periodic check
+- * reads the real PLL rate and re-applies the pin through exynos_target()
+- * directly if a cluster is not at its pin (for example after hotplug or resume).
+- * While cpufreq is blocked (CPU hotplug transition, suspend, reboot) nothing is
+- * changed, so those paths run as stock; the check puts the pin back afterwards.
+- * Logs use the marker R20CPU. Remove for release.
+- */
+-#include <linux/workqueue.h>
+-#define R20CPU_BIG_FREQ		1200000
+-#define R20CPU_LITTLE_FREQ	800000
+-#define R20CPU_HOLD_MS		120000
+-#define R20CPU_CHECK_MS		250
+-static bool r20cpu_active;
+-static unsigned int r20cpu_req_logs[CA_END];
+-static unsigned int r20cpu_chk_logs[CA_END];
+-static unsigned int r20cpu_dev_logs;
+-static struct delayed_work r20cpu_check_work;
+-static struct delayed_work r20cpu_release_work;
+-
+-static int exynos_target(struct cpufreq_policy *policy,
+-			  unsigned int target_freq,
+-			  unsigned int relation);
+-
+-static unsigned int r20cpu_pin_freq(cluster_type cluster)
+-{
+-	return cluster == CA15 ? R20CPU_BIG_FREQ : R20CPU_LITTLE_FREQ;
+-}
+-
+-static const char *r20cpu_name(cluster_type cluster)
+-{
+-	return cluster == CA15 ? "big" : "little";
+-}
+-
+-/* cpufreq_lock must NOT be held */
+-static void r20cpu_force(cluster_type cluster, const char *why)
+-{
+-	struct cpufreq_policy *policy;
+-	unsigned int cpu = cpumask_any(&cluster_cpus[cluster]);
+-	unsigned int pin = r20cpu_pin_freq(cluster);
+-	unsigned int before, after;
+-	int ret;
+-
+-	if (cpu >= nr_cpu_ids)
+-		return;
+-	policy = cpufreq_cpu_get(cpu);
+-	if (!policy)
+-		return;
+-	before = exynos_getspeed_cluster(cluster);
+-	ret = exynos_target(policy, pin, CPUFREQ_RELATION_L);
+-	after = exynos_getspeed_cluster(cluster);
+-	cpufreq_cpu_put(policy);
+-
+-	if (r20cpu_chk_logs[cluster] < 40) {
+-		r20cpu_chk_logs[cluster]++;
+-		pr_info("R20CPU %s %s: was %u, pin %u, now %u (ret %d, blocked %d)\n",
+-			r20cpu_name(cluster), why, before, pin, after, ret,
+-			exynos_info[cluster]->blocked);
+-	}
+-}
+-
+-static void r20cpu_check_fn(struct work_struct *work)
+-{
+-	cluster_type c;
+-
+-	if (!r20cpu_active)
+-		return;
+-	for (c = 0; c < CA_END; c++) {
+-		unsigned int now;
+-
+-		if (!exynos_info[c] || exynos_info[c]->blocked)
+-			continue;
+-		now = exynos_getspeed_cluster(c);
+-		if (now <= 24000)	/* PLL bypass / cluster off */
+-			continue;
+-		if (now != r20cpu_pin_freq(c))
+-			r20cpu_force(c, "check");
+-	}
+-	if (r20cpu_active)
+-		schedule_delayed_work(&r20cpu_check_work, msecs_to_jiffies(R20CPU_CHECK_MS));
+-}
+-
+-static void r20cpu_release_fn(struct work_struct *work)
+-{
+-	r20cpu_active = false;
+-	cancel_delayed_work(&r20cpu_check_work);
+-	pr_info("R20CPU released after %d ms, big now %u, little now %u\n",
+-		R20CPU_HOLD_MS, exynos_getspeed_cluster(CA15), exynos_getspeed_cluster(CA7));
+-}
+-
+-static void r20cpu_start(void)
+-{
+-	s64 release_ms;
+-
+-	INIT_DELAYED_WORK(&r20cpu_check_work, r20cpu_check_fn);
+-	INIT_DELAYED_WORK(&r20cpu_release_work, r20cpu_release_fn);
+-	r20cpu_active = true;
+-	pr_info("R20CPU pin big=%u little=%u hold %d ms (big now %u, little now %u)\n",
+-		R20CPU_BIG_FREQ, R20CPU_LITTLE_FREQ, R20CPU_HOLD_MS,
+-		exynos_getspeed_cluster(CA15), exynos_getspeed_cluster(CA7));
+-	r20cpu_force(CA15, "start");
+-	r20cpu_force(CA7, "start");
+-	schedule_delayed_work(&r20cpu_check_work, msecs_to_jiffies(R20CPU_CHECK_MS));
+-	/* delay so that the release lands about R20CPU_HOLD_MS after kernel start */
+-	release_ms = R20CPU_HOLD_MS - ktime_to_ms(ktime_get_boottime());
+-	if (release_ms < 0)
+-		release_ms = 0;
+-	schedule_delayed_work(&r20cpu_release_work, msecs_to_jiffies(release_ms));
+-}
+-
+ /* Set clock frequency */
+ static int exynos_target(struct cpufreq_policy *policy,
+ 			  unsigned int target_freq,
+@@ -891,18 +773,6 @@ static int exynos_target(struct cpufreq_policy *policy,
+ 
+ 	target_freq = freq_table[index].frequency;
+ 
+-	/* N910U r20 TEST BUILD ONLY: hold the pin (see R20CPU above) */
+-	if (r20cpu_active) {
+-		unsigned int pin = r20cpu_pin_freq(cur);
+-
+-		if (target_freq != pin && r20cpu_req_logs[cur] < 32) {
+-			r20cpu_req_logs[cur]++;
+-			pr_info("R20CPU %s req=%u held=%u\n",
+-				r20cpu_name(cur), target_freq, pin);
+-		}
+-		target_freq = pin;
+-	}
+-
+ 	pr_debug("%s[%d]: new_freq[%d], index[%d]\n",
+ 				__func__, cur, target_freq, index);
+ 
+@@ -911,21 +781,6 @@ static int exynos_target(struct cpufreq_policy *policy,
+ 	if (ret < 0)
+ 		goto out;
+ 
+-	/* N910U r20 TEST BUILD ONLY: log the frequency actually set */
+-	if (r20cpu_active) {
+-		unsigned int pin = r20cpu_pin_freq(cur);
+-		unsigned int now = exynos_getspeed_cluster(cur);
+-
+-		if (freqs[cur]->old != target_freq)
+-			pr_info("R20CPU %s set %u -> %u (now %u, pin %u)\n",
+-				r20cpu_name(cur), freqs[cur]->old, target_freq, now, pin);
+-		else if (now != pin && now > 24000 && r20cpu_dev_logs < 40) {
+-			r20cpu_dev_logs++;
+-			pr_info("R20CPU %s now %u differs from pin %u\n",
+-				r20cpu_name(cur), now, pin);
+-		}
+-	}
+-
+ 	/* save current frequency */
+ 	freqs[cur]->old = target_freq;
+ 
+@@ -2316,9 +2171,6 @@ static int __init exynos_cpufreq_init(void)
+ 						msecs_to_jiffies(1000));
+ 	}
+ 
+-	/* N910U r20 TEST BUILD ONLY: start the CPU pin */
+-	r20cpu_start();
+-
+ 	exynos_cpufreq_init_done = true;
+ 	exynos_cpufreq_init_notify_call_chain(CPUFREQ_INIT_COMPLETE);
+ 
+diff --git a/drivers/devfreq/exynos5_bus_int.c b/drivers/devfreq/exynos5_bus_int.c
+index bc9044d74..38ba8a863 100644
+--- a/drivers/devfreq/exynos5_bus_int.c
++++ b/drivers/devfreq/exynos5_bus_int.c
+@@ -77,27 +77,6 @@ struct pm_qos_request min_int_thermal_qos;
+ struct pm_qos_request exynos5_int_bts_qos;
+ struct device *int_dev;
+ 
+-/*
+- * N910U r14 TEST BUILD ONLY: pin MIF at 543 MHz and INT at 267 MHz (both
+- * middle OPP levels, voltages from the normal ASV table) from driver probe
+- * until 120 s later. Every devfreq target request is forced to the pin value
+- * while it is held, so the governor, PM QoS (boot floor, BTS/display, GPU,
+- * thermal floors), thermal ceilings and sysfs min/max cannot move it.
+- * The pin is dropped early on reboot or suspend so those paths work as stock.
+- * r10-r13 froze at 17-22 s, inside the stock 40 s max-frequency boot lock;
+- * this checks whether MIF/INT at top frequency/voltage is involved.
+- * Remove for release.
+- */
+-#include <linux/workqueue.h>
+-#define R14PIN_MIF_FREQ		(543000)
+-#define R14PIN_INT_FREQ		(267000)
+-#define R14PIN_HOLD_MS		(120000)
+-static bool r14pin_int_active = true;
+-static unsigned long r14pin_int_last_demand;
+-static unsigned int r14pin_int_demand_logs;
+-static struct delayed_work r14pin_int_release_work;
+-static unsigned int r19int_set_logs;
+-
+ static int exynos5_devfreq_int_target(struct device *dev,
+ 					unsigned long *target_freq,
+ 					u32 flags)
+@@ -113,22 +92,6 @@ static int exynos5_devfreq_int_target(struct device *dev,
+ 
+ 	mutex_lock(&data->lock);
+ 
+-	/* N910U r19 TEST BUILD ONLY: hold the INT pin (see R14PIN/R19INT above).
+-	 * r14 applied this AFTER devfreq_recommended_opp(), so the pinned value was
+-	 * overwritten by *target_freq = opp_get_freq(target_opp) and INT was never
+-	 * pinned. Apply it BEFORE, as the MIF driver does. */
+-	if (r14pin_int_active) {
+-		unsigned long demand = pm_qos_request(PM_QOS_DEVICE_THROUGHPUT);
+-
+-		if (demand != r14pin_int_last_demand && r14pin_int_demand_logs < 64) {
+-			r14pin_int_demand_logs++;
+-			r14pin_int_last_demand = demand;
+-			pr_info("R19INT int qos_min=%lu req=%lu held=%d\n",
+-				demand, *target_freq, R14PIN_INT_FREQ);
+-		}
+-		*target_freq = R14PIN_INT_FREQ;
+-	}
+-
+ 	rcu_read_lock();
+ 	target_opp = devfreq_recommended_opp(dev, target_freq, flags);
+ 	if (IS_ERR(target_opp)) {
+@@ -165,13 +128,6 @@ static int exynos5_devfreq_int_target(struct device *dev,
+ 
+ 	pr_debug("INT %lu ===================> %lu\n", old_freq, *target_freq);
+ 
+-	/* N910U r19 TEST BUILD ONLY: log the INT frequency actually being set */
+-	if (r14pin_int_active && r19int_set_logs < 200) {
+-		r19int_set_logs++;
+-		pr_info("R19INT int set %lu -> %lu (volt %lu, pin %d)\n",
+-			old_freq, *target_freq, target_volt, R14PIN_INT_FREQ);
+-	}
+-
+ 	if (old_freq < *target_freq) {
+ 		if (data->int_set_volt)
+ 			data->int_set_volt(data, target_volt, target_volt + VOLT_STEP);
+@@ -270,13 +226,6 @@ static int exynos5_devfreq_int_reboot_notifier(struct notifier_block *nb, unsign
+ 	struct devfreq_data_int *data = dev_get_drvdata(int_dev);
+ 	struct devfreq *devfreq_int = data->devfreq;
+ 
+-	/* N910U r14 TEST BUILD ONLY: drop the pin so the stock path applies */
+-	if (r14pin_int_active) {
+-		cancel_delayed_work(&r14pin_int_release_work);
+-		r14pin_int_active = false;
+-		pr_info("R19INT released int (reboot)\n");
+-	}
+-
+ 	devfreq_int->max_freq = freq;
+ 	mutex_lock(&devfreq_int->lock);
+ 	update_devfreq(devfreq_int);
+@@ -289,21 +238,6 @@ static struct notifier_block exynos5_int_reboot_notifier = {
+ 	.notifier_call = exynos5_devfreq_int_reboot_notifier,
+ };
+ 
+-/* N910U r14 TEST BUILD ONLY: end of the 120 s pin */
+-static void r14pin_int_release_fn(struct work_struct *work)
+-{
+-	struct devfreq_data_int *data = dev_get_drvdata(int_dev);
+-
+-	if (!r14pin_int_active)
+-		return;
+-	mutex_lock(&data->devfreq->lock);
+-	r14pin_int_active = false;
+-	update_devfreq(data->devfreq);
+-	mutex_unlock(&data->devfreq->lock);
+-	pr_info("R19INT released int after %d ms, int now %lu\n",
+-		R14PIN_HOLD_MS, data->devfreq->previous_freq);
+-}
+-
+ static int exynos5_devfreq_int_probe(struct platform_device *pdev)
+ {
+ 	int ret = 0;
+@@ -386,15 +320,6 @@ static int exynos5_devfreq_int_probe(struct platform_device *pdev)
+ #endif
+ 	data->use_dvfs = true;
+ 
+-	/* N910U r14 TEST BUILD ONLY: apply the pin now, release it in 120 s */
+-	INIT_DELAYED_WORK(&r14pin_int_release_work, r14pin_int_release_fn);
+-	mutex_lock(&data->devfreq->lock);
+-	update_devfreq(data->devfreq);
+-	mutex_unlock(&data->devfreq->lock);
+-	pr_info("R19INT mif=543000 int=267000 applied, override before opp lookup (int now %lu, hold %d ms)\n",
+-		data->devfreq->previous_freq, R14PIN_HOLD_MS);
+-	schedule_delayed_work(&r14pin_int_release_work, msecs_to_jiffies(R14PIN_HOLD_MS));
+-
+ 	return ret;
+ err_nb:
+ 	devfreq_remove_device(data->devfreq);
+@@ -431,13 +356,6 @@ static int exynos5_devfreq_int_remove(struct platform_device *pdev)
+ 
+ static int exynos5_devfreq_int_suspend(struct device *dev)
+ {
+-	/* N910U r14 TEST BUILD ONLY: drop the pin so the stock path applies */
+-	if (r14pin_int_active) {
+-		cancel_delayed_work(&r14pin_int_release_work);
+-		r14pin_int_active = false;
+-		pr_info("R19INT released int (suspend)\n");
+-	}
+-
+ #ifdef CONFIG_ARM_EXYNOS5433_BUS_DEVFREQ_TEMP_INT_MINLOCK
+ 	if (pm_qos_request_active(&exynos5_int_qos) && (system_rev >= 4))
+ 		pm_qos_update_request(&exynos5_int_qos, exynos5_devfreq_int_profile.initial_freq);
+@@ -489,17 +407,15 @@ static int __init exynos5_devfreq_int_qos_init(void)
+ 	pm_qos_add_request(&exynos5_int_bts_qos, PM_QOS_DEVICE_THROUGHPUT, exynos5433_qos_int.default_qos);
+ #ifdef CONFIG_ARM_EXYNOS5433_BUS_DEVFREQ_TEMP_INT_MINLOCK
+ 	if(system_rev >= 4) {
+-		/* N910U r14 TEST BUILD ONLY: boot floor 267 MHz for 120 s (stock: initial 400 MHz, 40 s) */
+ 		pm_qos_update_request_timeout(&exynos5_int_qos,
+-					R14PIN_INT_FREQ, R14PIN_HOLD_MS * 1000);
++					exynos5_devfreq_int_profile.initial_freq, 40000 * 1000);
+ 	} else {
+ 		pr_info("DEVFREQ(INT) : Set 400 INT MINLOCK because HWREV is %d(under HWREV 04)\n", system_rev);
+ 	        pm_qos_update_request(&exynos5_int_qos,exynos5_devfreq_int_profile.initial_freq);
+ 	}
+ #else
+-	/* N910U r14 TEST BUILD ONLY: boot floor 267 MHz for 120 s (stock: initial 400 MHz, 40 s) */
+ 	pm_qos_update_request_timeout(&exynos5_int_qos,
+-					R14PIN_INT_FREQ, R14PIN_HOLD_MS * 1000);
++					exynos5_devfreq_int_profile.initial_freq, 40000 * 1000);
+ #endif
+ 	return 0;
+ }
+diff --git a/drivers/devfreq/exynos5_bus_mif.c b/drivers/devfreq/exynos5_bus_mif.c
+index 527ece80f..03ce8d492 100644
+--- a/drivers/devfreq/exynos5_bus_mif.c
++++ b/drivers/devfreq/exynos5_bus_mif.c
+@@ -75,26 +75,6 @@ struct pm_qos_request min_mif_thermal_qos;
+ struct pm_qos_request exynos5_mif_bts_qos;
+ struct device *mif_dev;
+ 
+-/*
+- * N910U r14 TEST BUILD ONLY: pin MIF at 543 MHz and INT at 267 MHz (both
+- * middle OPP levels, voltages from the normal ASV table) from driver probe
+- * until 120 s later. Every devfreq target request is forced to the pin value
+- * while it is held, so the governor, PM QoS (boot floor, BTS/display, GPU,
+- * thermal floors), thermal ceilings and sysfs min/max cannot move it.
+- * The pin is dropped early on reboot or suspend so those paths work as stock.
+- * r10-r13 froze at 17-22 s, inside the stock 40 s max-frequency boot lock;
+- * this checks whether MIF/INT at top frequency/voltage is involved.
+- * Remove for release.
+- */
+-#include <linux/workqueue.h>
+-#define R14PIN_MIF_FREQ		(543000)
+-#define R14PIN_INT_FREQ		(267000)
+-#define R14PIN_HOLD_MS		(120000)
+-static bool r14pin_mif_active = true;
+-static unsigned long r14pin_mif_last_demand;
+-static unsigned int r14pin_mif_demand_logs;
+-static struct delayed_work r14pin_mif_release_work;
+-
+ static inline int exynos5_devfreq_mif_get_idx(struct devfreq_opp_table *table,
+ 				unsigned int size,
+ 				unsigned long freq)
+@@ -130,19 +110,6 @@ static int exynos5_devfreq_mif_target(struct device *dev,
+ 			devfreq_mif_ch0_work.max_freq,
+ 			devfreq_mif_ch1_work.max_freq);
+ 
+-	/* N910U r14 TEST BUILD ONLY: hold the pin (see R14PIN above) */
+-	if (r14pin_mif_active) {
+-		unsigned long demand = pm_qos_request(PM_QOS_BUS_THROUGHPUT);
+-
+-		if (demand != r14pin_mif_last_demand && r14pin_mif_demand_logs < 64) {
+-			r14pin_mif_demand_logs++;
+-			r14pin_mif_last_demand = demand;
+-			pr_info("R14PIN mif qos_min=%lu req=%lu held=%d\n",
+-				demand, *target_freq, R14PIN_MIF_FREQ);
+-		}
+-		*target_freq = R14PIN_MIF_FREQ;
+-	}
+-
+ 	rcu_read_lock();
+ 	target_opp = devfreq_recommended_opp(dev, target_freq, flags);
+ 	if (IS_ERR(target_opp)) {
+@@ -322,13 +289,6 @@ static int exynos5_devfreq_mif_reboot_notifier(struct notifier_block *nb, unsign
+ 	struct devfreq_data_mif *data = dev_get_drvdata(mif_dev);
+ 	struct devfreq *devfreq_mif = data->devfreq;
+ 
+-	/* N910U r14 TEST BUILD ONLY: drop the pin so the stock path applies */
+-	if (r14pin_mif_active) {
+-		cancel_delayed_work(&r14pin_mif_release_work);
+-		r14pin_mif_active = false;
+-		pr_info("R14PIN released mif (reboot)\n");
+-	}
+-
+ 	devfreq_mif->max_freq = freq;
+ 	mutex_lock(&devfreq_mif->lock);
+ 	update_devfreq(devfreq_mif);
+@@ -368,21 +328,6 @@ extern void exynos5_devfreq_init_thermal(void);
+ extern struct attribute_group devfreq_mif_attr_group;
+ extern int exynos5_devfreq_mif_tmu_notifier(struct notifier_block *nb, unsigned long event,
+ 						void *v);
+-/* N910U r14 TEST BUILD ONLY: end of the 120 s pin */
+-static void r14pin_mif_release_fn(struct work_struct *work)
+-{
+-	struct devfreq_data_mif *data = dev_get_drvdata(mif_dev);
+-
+-	if (!r14pin_mif_active)
+-		return;
+-	mutex_lock(&data->devfreq->lock);
+-	r14pin_mif_active = false;
+-	update_devfreq(data->devfreq);
+-	mutex_unlock(&data->devfreq->lock);
+-	pr_info("R14PIN released mif after %d ms, mif now %lu\n",
+-		R14PIN_HOLD_MS, data->devfreq->previous_freq);
+-}
+-
+ static int exynos5_devfreq_mif_probe(struct platform_device *pdev)
+ {
+ 	int ret = 0;
+@@ -486,15 +431,6 @@ static int exynos5_devfreq_mif_probe(struct platform_device *pdev)
+ #endif
+ 	data->use_dvfs = true;
+ 
+-	/* N910U r14 TEST BUILD ONLY: apply the pin now, release it in 120 s */
+-	INIT_DELAYED_WORK(&r14pin_mif_release_work, r14pin_mif_release_fn);
+-	mutex_lock(&data->devfreq->lock);
+-	update_devfreq(data->devfreq);
+-	mutex_unlock(&data->devfreq->lock);
+-	pr_info("R14PIN mif=543000 int=267000 applied (mif now %lu, hold %d ms)\n",
+-		data->devfreq->previous_freq, R14PIN_HOLD_MS);
+-	schedule_delayed_work(&r14pin_mif_release_work, msecs_to_jiffies(R14PIN_HOLD_MS));
+-
+ 	return ret;
+ err_nb:
+ 	devfreq_remove_device(data->devfreq);
+@@ -540,13 +476,6 @@ static int exynos5_devfreq_mif_remove(struct platform_device *pdev)
+ 
+ static int exynos5_devfreq_mif_suspend(struct device *dev)
+ {
+-	/* N910U r14 TEST BUILD ONLY: drop the pin so the stock path applies */
+-	if (r14pin_mif_active) {
+-		cancel_delayed_work(&r14pin_mif_release_work);
+-		r14pin_mif_active = false;
+-		pr_info("R14PIN released mif (suspend)\n");
+-	}
+-
+ 	if (pm_qos_request_active(&exynos5_mif_qos))
+ 		pm_qos_update_request(&exynos5_mif_qos, exynos5_devfreq_mif_profile.initial_freq);
+ 
+@@ -597,9 +526,8 @@ static int exynos5_devfreq_mif_qos_init(void)
+ 	pm_qos_add_request(&boot_mif_qos, PM_QOS_BUS_THROUGHPUT, exynos5433_qos_mif.default_qos);
+ 	pm_qos_add_request(&exynos5_mif_bts_qos, PM_QOS_BUS_THROUGHPUT, exynos5433_qos_mif.default_qos);
+ 
+-	/* N910U r14 TEST BUILD ONLY: boot floor 543 MHz for 120 s (stock: initial 825 MHz, 40 s) */
+ 	pm_qos_update_request_timeout(&boot_mif_qos,
+-					R14PIN_MIF_FREQ, R14PIN_HOLD_MS * 1000);
++					exynos5_devfreq_mif_profile.initial_freq, 40000 * 1000);
+ 
+ 	return 0;
+ }
+diff --git a/drivers/media/platform/exynos/mfc/s5p_mfc.c b/drivers/media/platform/exynos/mfc/s5p_mfc.c
+index 3d0ce3a73..cf4e1874e 100644
+--- a/drivers/media/platform/exynos/mfc/s5p_mfc.c
++++ b/drivers/media/platform/exynos/mfc/s5p_mfc.c
+@@ -2144,16 +2144,6 @@ static int s5p_mfc_open(struct file *file)
+ 
+ 	mfc_debug(2, "mfc driver open called\n");
+ 
+-	/* N910U r31 TEST ONLY: R29PC caught OnBootPhase_550 hard lockup inside
+-	 * s5p_mfc_open() immediately after exynos_smc(SMC_DRM_FW_LOADING) (line 2313).
+-	 * Even non-DRM instances enter SMC_DRM_* / s5p_mfc_request_sec_pgtable() /
+-	 * MFCBUF_DRM in mfc_init_hw(). Bypass s5p_mfc_open() cleanly (-ENODEV) so
+-	 * Android falls back to software codecs and boots past OnBootPhase_550.
+-	 */
+-	pr_info_once("R31MFC: s5p_mfc_open bypassed (-ENODEV) to unblock phase 550 (pid=%d comm=%s)\n",
+-		     current->pid, current->comm);
+-	return -ENODEV;
+-
+ 	if (!dev) {
+ 		mfc_err("no mfc device to run\n");
+ 		goto err_no_device;
+@@ -2170,6 +2160,12 @@ static int s5p_mfc_open(struct file *file)
+ 		ret = -ENOENT;
+ 		goto err_node_type;
+ 	}
++	if (is_drm_node(node)) {
++		pr_info_ratelimited("R32MFC: reject DRM node=%d with -ENODEV (%s pid=%d)\n",
++				    node, current->comm, current->pid);
++		ret = -ENODEV;
++		goto err_node_type;
++	}
+ 
+ 	dev->num_inst++;	/* It is guarded by mfc_mutex in vfd */
+ 
+@@ -2291,49 +2287,11 @@ static int s5p_mfc_open(struct file *file)
+ 		if (ret)
+ 			goto err_fw_load;
+ 
+-		/* Check for supporting smc */
+-		ret = exynos_smc(SMC_DCPP_SUPPORT, 0, 0, 0);
+-		if (ret) {
+-			dev->is_support_smc = 0;
+-		} else {
+-			dev->is_support_smc = 1;
+-			if (!dev->drm_fw_info.ofs) {
+-				mfc_err_ctx("DRM F/W buffer is not allocated.\n");
+-				dev->drm_fw_status = 0;
+-			} else {
+-				uint32_t nfw_base, fw_base, sectbl_base, offset;
+-				uint32_t nfw_start, fw_start;
+-				size_t fw_size, size;
+-
+-				ion_exynos_contig_heap_info(ION_EXYNOS_ID_MFC_NFW, &nfw_base, &size);
+-				ion_exynos_contig_heap_info(ION_EXYNOS_ID_MFC_FW, &fw_base, &fw_size);
+-				ion_exynos_contig_heap_info(ION_EXYNOS_ID_SECTBL, &sectbl_base, &size);
+-
+-				offset = dev->drm_fw_info.ofs - fw_base;
+-				nfw_start = nfw_base + offset;
+-				fw_start = fw_base + offset;
+-
+-				ret = exynos_smc(SMC_DRM_SECMEM_INFO, sectbl_base, fw_base, fw_size);
+-				if (ret < 0) {
+-					mfc_err("Fail to pass secure page table base address. ret = %d\n", ret);
+-					dev->drm_fw_status = 0;
+-				}
+-
+-				ret = exynos_smc(SMC_DRM_FW_LOADING, fw_start, nfw_start, dev->fw_size);
+-				if (ret) {
+-					mfc_err_ctx("MFC DRM F/W(%x) is skipped\n", ret);
+-					dev->drm_fw_status = 0;
+-				} else {
+-					dev->drm_fw_status = 1;
+-				}
+-
+-				ret = s5p_mfc_request_sec_pgtable(dev);
+-				if (ret < 0) {
+-					mfc_err("Fail to make MFC secure sysmmu page tables. ret = %d\n", ret);
+-					dev->drm_fw_status = 0;
+-				}
+-			}
+-		}
++		/* R32MFC: skip TrustZone SMC_DRM_* / sec_pgtable for non-DRM decode */
++		dev->is_support_smc = 0;
++		dev->drm_fw_status = 0;
++		pr_info("R32MFC: normal fw loaded (%zu B), skipping SMC_DRM_* (node=%d %s pid=%d)\n",
++			dev->fw_size, node, current->comm, current->pid);
+ #else
+ 		/* Load the FW */
+ 		if (!dev->fw_status) {
+@@ -2366,12 +2324,16 @@ static int s5p_mfc_open(struct file *file)
+ 		dev->preempt_ctx = MFC_NO_INSTANCE_SET;
+ 		dev->curr_ctx_drm = ctx->is_drm;
+ 
++		pr_info("R32MFC: power_on+clk_parent ok, calling s5p_mfc_init_hw\n");
+ 		/* Init the FW */
+ 		ret = s5p_mfc_init_hw(dev);
+ 		if (ret) {
++			pr_err("R32MFC: s5p_mfc_init_hw failed ret=%d\n", ret);
+ 			mfc_err_ctx("Failed to init mfc h/w\n");
+ 			goto err_hw_init;
+ 		}
++		pr_info("R32MFC: s5p_mfc_init_hw OK (node=%d %s pid=%d)\n",
++			node, current->comm, current->pid);
+ 	}
+ 
+ 	mfc_info_ctx("MFC open completed [%d:%d] dev = %p, ctx = %p\n",
+diff --git a/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c b/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c
+index d57339bd4..008bb8c2b 100644
+--- a/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c
++++ b/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c
+@@ -478,7 +478,7 @@ int mfc_init_hw(struct s5p_mfc_dev *dev, enum mfc_buf_usage_type buf_type)
+ 			s5p_mfc_clock_off(dev);
+ 			dev->curr_ctx_drm = curr_ctx_backup;
+ 			s5p_mfc_clock_on_with_base(dev, MFCBUF_NORMAL);
+-		} else if (buf_type == MFCBUF_NORMAL) {
++		} else if (buf_type == MFCBUF_NORMAL && dev->drm_fw_status) {
+ 			s5p_mfc_clock_off(dev);
+ 			dev->curr_ctx_drm = 1;
+ 			s5p_mfc_clock_on_with_base(dev, MFCBUF_DRM);
+diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
+index 5e7d2e2e9..345e01424 100644
+--- a/kernel/sched/rt.c
++++ b/kernel/sched/rt.c
+@@ -896,11 +896,11 @@ static int sched_rt_runtime_exceeded(struct rt_rq *rt_rq)
+ 			if (!once) {
+ 				once = true;
+ #ifdef CONFIG_SEC_DEBUG_RT_THROTTLE_ACTIVE
+-				sec_debug_aux_log(SEC_DEBUG_AUXLOG_IRQ, "TSK:%llu %s[%d]", rt_rq->rq->clock_task - rt_rq->rt_time, current->comm, current->pid);
++				sec_debug_aux_log(SEC_DEBUG_AUXLOG_IRQ, "TSK:%llu %s[%d]", rq_of_rt_rq(rt_rq)->clock_task - rt_rq->rt_time, current->comm, current->pid);
+ #endif
+ 
+ 				printk_sched("sched: RT throttling activated - [%d:%s]rq->clock_task: %llu rt_time:%llu\n",
+-						current->pid, current->comm, rt_rq->rq->clock_task, rt_rq->rt_time);
++						current->pid, current->comm, rq_of_rt_rq(rt_rq)->clock_task, rt_rq->rt_time);
+ 			}
+ 		} else {
+ 			/*
+-- 
+2.47.3
+

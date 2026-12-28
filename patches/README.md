@@ -254,3 +254,5 @@ No trelte-common change in r14. Kept from r12/r13: the 50 ms heartbeat (`R12HB`/
 `lineage-20.0-20261216-UNOFFICIAL-r4-trhpltexx-enforcing.zip` (kernel `#30`; same kernel source as r12, `746ccd45bc9`,
 only the build counter went up). The r12 boot froze at 18.103 s (phase 550). The r12 heartbeats kept their 50 ms
 rhythm up to 18.050/18.055 s, 0.049 s before the persisted log ended, so the kernel timers/workqueues were still
+
+- `kernel/samsung/universal5433/test-only-r32/` — r32 TEST ONLY (`#51`): disable `CONFIG_RT_GROUP_SCHED` (fixes Bluetooth 6x SIGABRT + SurfaceFlinger/SensorService `SCHED_FIFO`, with `rq_of_rt_rq` fix in `kernel/sched/rt.c`), disable `CONFIG_DEFERRED_INITCALLS` (fixes Wi-Fi `bcmdhd4358` `dhd_module_init` creating `wlan0`), fix MFC non-DRM HW decode path (skip `SMC_DRM_*` & guard `MFCBUF_DRM`, reject DRM nodes with `-ENODEV`), and remove obsolete `R19INT`/`R20CPU` frequency pins (keeps `R30CPU` 4 little cores).
