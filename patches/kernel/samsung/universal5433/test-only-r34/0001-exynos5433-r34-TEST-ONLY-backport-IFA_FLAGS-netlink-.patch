@@ -1,0 +1,136 @@
+From 6202ddf5e3ca561326c5ee75a1270e3e5db6be12 Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@local>
+Date: Tue, 29 Dec 2026 07:16:59 +0800
+Subject: [PATCH] exynos5433: r34 TEST ONLY - backport IFA_FLAGS netlink
+ attribute
+
+Backport the IFA_FLAGS (attribute 8) netlink support for IPv4 and IPv6.
+Android 13 requires this attribute when parsing RTM_NEWADDR and
+RTM_DELADDR messages. Also account for IFA_CACHEINFO in the IPv4
+notification size. All address flags defined by this 3.10 kernel fit
+in the existing 8-bit internal fields; the legacy ifaddrmsg flags
+remain supported when IFA_FLAGS is absent.
+---
+ include/uapi/linux/if_addr.h |  4 ++++
+ net/ipv4/devinet.c           |  9 ++++++++-
+ net/ipv6/addrconf.c          | 18 ++++++++++++------
+ 3 files changed, 24 insertions(+), 7 deletions(-)
+
+diff --git a/include/uapi/linux/if_addr.h b/include/uapi/linux/if_addr.h
+index 23357ab81..8ab0c2cc9 100644
+--- a/include/uapi/linux/if_addr.h
++++ b/include/uapi/linux/if_addr.h
+@@ -18,6 +18,9 @@ struct ifaddrmsg {
+  * It makes no difference for normally configured broadcast interfaces,
+  * but for point-to-point IFA_ADDRESS is DESTINATION address,
+  * local address is supplied in IFA_LOCAL attribute.
++ *
++ * IFA_FLAGS is a u32 attribute that extends the u8 field ifa_flags.
++ * If present, the value from struct ifaddrmsg will be ignored.
+  */
+ enum {
+ 	IFA_UNSPEC,
+@@ -28,6 +31,7 @@ enum {
+ 	IFA_ANYCAST,
+ 	IFA_CACHEINFO,
+ 	IFA_MULTICAST,
++	IFA_FLAGS,
+ 	__IFA_MAX,
+ };
+ 
+diff --git a/net/ipv4/devinet.c b/net/ipv4/devinet.c
+index 7a9f668a2..79b053694 100644
+--- a/net/ipv4/devinet.c
++++ b/net/ipv4/devinet.c
+@@ -96,6 +96,7 @@ static const struct nla_policy ifa_ipv4_policy[IFA_MAX+1] = {
+ 	[IFA_BROADCAST] 	= { .type = NLA_U32 },
+ 	[IFA_LABEL]     	= { .type = NLA_STRING, .len = IFNAMSIZ - 1 },
+ 	[IFA_CACHEINFO]		= { .len = sizeof(struct ifa_cacheinfo) },
++	[IFA_FLAGS]		= { .type = NLA_U32 },
+ };
+ 
+ #define IN4_ADDR_HSIZE_SHIFT	8
+@@ -752,6 +753,9 @@ static struct in_ifaddr *rtm_to_ifaddr(struct net *net, struct nlmsghdr *nlh,
+ 	ifa->ifa_prefixlen = ifm->ifa_prefixlen;
+ 	ifa->ifa_mask = inet_make_mask(ifm->ifa_prefixlen);
+ 	ifa->ifa_flags = ifm->ifa_flags;
++	/* All address flags defined by this kernel fit in 8 bits. */
++	if (tb[IFA_FLAGS])
++		ifa->ifa_flags = nla_get_u32(tb[IFA_FLAGS]) & 0xff;
+ 	ifa->ifa_scope = ifm->ifa_scope;
+ 	ifa->ifa_dev = in_dev;
+ 
+@@ -1439,7 +1443,9 @@ static size_t inet_nlmsg_size(void)
+ 	       + nla_total_size(4) /* IFA_ADDRESS */
+ 	       + nla_total_size(4) /* IFA_LOCAL */
+ 	       + nla_total_size(4) /* IFA_BROADCAST */
+-	       + nla_total_size(IFNAMSIZ); /* IFA_LABEL */
++	       + nla_total_size(IFNAMSIZ) /* IFA_LABEL */
++	       + nla_total_size(4) /* IFA_FLAGS */
++	       + nla_total_size(sizeof(struct ifa_cacheinfo)); /* IFA_CACHEINFO */
+ }
+ 
+ static inline u32 cstamp_delta(unsigned long cstamp)
+@@ -1507,6 +1513,7 @@ static int inet_fill_ifaddr(struct sk_buff *skb, struct in_ifaddr *ifa,
+ 	     nla_put_be32(skb, IFA_BROADCAST, ifa->ifa_broadcast)) ||
+ 	    (ifa->ifa_label[0] &&
+ 	     nla_put_string(skb, IFA_LABEL, ifa->ifa_label)) ||
++	    nla_put_u32(skb, IFA_FLAGS, ifa->ifa_flags) ||
+ 	    put_cacheinfo(skb, ifa->ifa_cstamp, ifa->ifa_tstamp,
+ 			  preferred, valid))
+ 		goto nla_put_failure;
+diff --git a/net/ipv6/addrconf.c b/net/ipv6/addrconf.c
+index e0a42b68f..527eab151 100644
+--- a/net/ipv6/addrconf.c
++++ b/net/ipv6/addrconf.c
+@@ -3705,6 +3705,7 @@ static const struct nla_policy ifa_ipv6_policy[IFA_MAX+1] = {
+ 	[IFA_ADDRESS]		= { .len = sizeof(struct in6_addr) },
+ 	[IFA_LOCAL]		= { .len = sizeof(struct in6_addr) },
+ 	[IFA_CACHEINFO]		= { .len = sizeof(struct ifa_cacheinfo) },
++	[IFA_FLAGS]		= { .type = NLA_U32 },
+ };
+ 
+ static int
+@@ -3811,7 +3812,8 @@ inet6_rtm_newaddr(struct sk_buff *skb, struct nlmsghdr *nlh)
+ 		return -ENODEV;
+ 
+ 	/* We ignore other flags so far. */
+-	ifa_flags = ifm->ifa_flags & (IFA_F_NODAD | IFA_F_HOMEADDRESS);
++	ifa_flags = (tb[IFA_FLAGS] ? nla_get_u32(tb[IFA_FLAGS]) :
++		     ifm->ifa_flags) & (IFA_F_NODAD | IFA_F_HOMEADDRESS);
+ 
+ 	ifa = ipv6_get_ifaddr(net, pfx, dev, 1);
+ 	if (ifa == NULL) {
+@@ -3877,7 +3879,8 @@ static inline int inet6_ifaddr_msgsize(void)
+ {
+ 	return NLMSG_ALIGN(sizeof(struct ifaddrmsg))
+ 	       + nla_total_size(16) /* IFA_ADDRESS */
+-	       + nla_total_size(sizeof(struct ifa_cacheinfo));
++	       + nla_total_size(sizeof(struct ifa_cacheinfo))
++	       + nla_total_size(4) /* IFA_FLAGS */;
+ }
+ 
+ static int inet6_fill_ifaddr(struct sk_buff *skb, struct inet6_ifaddr *ifa,
+@@ -3915,12 +3918,15 @@ static int inet6_fill_ifaddr(struct sk_buff *skb, struct inet6_ifaddr *ifa,
+ 	}
+ 
+ 	if (nla_put(skb, IFA_ADDRESS, 16, &ifa->addr) < 0 ||
+-	    put_cacheinfo(skb, ifa->cstamp, ifa->tstamp, preferred, valid) < 0) {
+-		nlmsg_cancel(skb, nlh);
+-		return -EMSGSIZE;
+-	}
++	    put_cacheinfo(skb, ifa->cstamp, ifa->tstamp, preferred, valid) < 0 ||
++	    nla_put_u32(skb, IFA_FLAGS, ifa->flags) < 0)
++		goto nla_put_failure;
+ 
+ 	return nlmsg_end(skb, nlh);
++
++nla_put_failure:
++	nlmsg_cancel(skb, nlh);
++	return -EMSGSIZE;
+ }
+ 
+ static int inet6_fill_ifmcaddr(struct sk_buff *skb, struct ifmcaddr6 *ifmca,
+-- 
+2.47.3
+
