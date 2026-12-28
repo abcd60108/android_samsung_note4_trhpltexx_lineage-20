@@ -8,6 +8,14 @@ Updated 2026-12-14 (Taipei) to include all local commits up to the `r3` build
 (`lineage-20.0-20261214-UNOFFICIAL-trhpltexx-enforcing.zip`).
 The later `r4` to `r10` diagnostic builds add TEST ONLY commits, kept in separate `test-only-r4/` to `test-only-r17/` subfolders (see below).
 
+## test-only-r31 (2026-12-28, kernel-only boot-r31-permissive.img): bypass s5p_mfc_open (-ENODEV) to unblock OnBootPhase_550 - TEST ONLY
+
+On top of the r30 tree (kernel `3d33a0e71` / `#50`). Keeps R30CPU (8-core early init + safe `late_initcall_sync` big-core offline 7..4, which 100% eliminated `0x1406`), `cpu_cooling.c` fix, R29IDLE (all-CPU WFI-only), R29PD (runtime power domains always on), R29PC, CP15 ADFSR/AIFSR, R27SEL (kernel-forced SELinux permissive), BPF_JIT disabled, CPD=0, idle_clock_down=0, R24RST, R21ALIVE + prev_long, R23CPU, R26FAULT, R27ABT, R28ABT. Remove before release.
+
+| Patch | Commit | What it does | Why | Risk |
+|---|---|---|---|---|
+| kernel/samsung/universal5433/test-only-r31/0001-exynos5433-r31-TEST-ONLY-bypass-s5p_mfc_open-ENODEV-.patch | kernel 3d33a0e71 | Immediately returns `-ENODEV` at the start of `s5p_mfc_open()` in `drivers/media/platform/exynos/mfc/s5p_mfc.c` and logs `R31MFC: s5p_mfc_open bypassed (-ENODEV) to unblock phase 550 (pid=%d comm=%s)` once. | r30 `R29PC` caught the `OnBootPhase_550` 4-CPU hard lockup red-handed on CPU 0 inside `s5p_mfc_open()` (`pid=3949`, HwBinder thread of `android.hardware.media.omx@1.0-service`) at `pc=exynos_smc` (`exynos-smc.S:23`) / `lr=s5p_mfc.c:2313` right after `exynos_smc(SMC_DRM_FW_LOADING)`, with all 4 CPUs freezing within 9 ms during `s5p_mfc_request_sec_pgtable()` / `s5p_mfc_power_on()` / `s5p_mfc_init_hw()` (even non-DRM instances enter `SMC_DRM_*` and `MFCBUF_DRM` in `mfc_init_hw()`). Returning `-ENODEV` cleanly forces Android to fall back to software codecs (`OMX.google.*` / `mediaswcodec`) to unblock booting past `OnBootPhase_550`. | Low: hardware video codec falls back to software decode/encode; TEST ONLY build to verify desktop boot before fixing MFC TrustZone/HW init cleanly. |
+
 ## test-only-r30 (2026-12-23, r4-permissive build): 8-core early init + safe late_initcall big-core offline + cpu_cooling fix - TEST ONLY
 
 On top of the r29 tree (665ea114f49). Keeps R29IDLE (all-CPU WFI-only), R29PD (runtime power domains always on), R29PC (per-CPU PC/LR/cpsr/pid/comm snapshot), CP15 ADFSR/AIFSR, R27SEL (kernel-forced SELinux permissive), BPF_JIT disabled, CPD=0, idle_clock_down=0, R24RST, R21ALIVE + prev_long, R23CPU, R26FAULT, R27ABT, R28ABT, and PID 1 early-init stage markers 8..13. Remove before release.
