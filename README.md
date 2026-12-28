@@ -1,7 +1,7 @@
 # Samsung Galaxy Note 4 SM-N910U (trhpltexx) – 非官方 LineageOS 20 (Android 13)
 
 > 🎉 **實機已成功開機進入 LineageOS 20 系統！**
-> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新測試版：**`v20.0-20261228-trhpltexx-r32`**），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
+> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新測試版：**`v20.0-20261229-trhpltexx-r33`**），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
 
 > 🛑 **只適用 SM-N910U。請勿刷在 N910C（或其他 N910 機型）上，會把通訊弄壞。**
 > 安裝程式會檢查兩件事：
@@ -30,18 +30,18 @@
 - 核心：Linux 3.10.27，以 ananjaser1211 的 18.1 核心為底，加上通用的 eBPF 回溯移植（apq8084 `bpf` 分支）。
 
 ## 下載
-請到 [Releases](../../releases) 下載最新測試版 **`v20.0-20261228-trhpltexx-r32`**（pre-release，核心 `#51`，建立在已實機開機的 r31 基礎上並補齊藍牙、Wi-Fi 與 MFC 硬解修正）：
+請到 [Releases](../../releases) 下載最新測試版 **`v20.0-20261229-trhpltexx-r33`**（pre-release，核心 `#52`；完整保留 r32 實機確認有效的 Wi-Fi `wlan0`、即時排程 `SCHED_FIFO`／藍牙修正與移除舊鎖頻加速開機，並恢復 r31 穩定的 MFC `-ENODEV` 繞過以直進桌面）：
 
 | 檔案 | 說明 |
 |---|---|
-| `lineage-20.0-20261228-UNOFFICIAL-r2-trhpltexx-permissive.zip` | **最新完整測試安裝包**（SELinux permissive，含 N910U 專用防呆檢查；TWRP 刷機時「Zip signature verification」維持預設不勾選） |
-| `boot-r32-permissive.img` | 對應的 r32 核心 `boot` 映像（已刷過 r30/r31 者可直接於 TWRP 用 Install Image 刷入 Boot 分區） |
-| `SHA256SUMS-20261228-r2` | SHA256 校驗碼 |
+| `lineage-20.0-20261229-UNOFFICIAL-trhpltexx-permissive.zip` | **最新完整測試安裝包**（SELinux permissive，含 N910U 專用防呆檢查；TWRP 刷機時「Zip signature verification」維持預設不勾選） |
+| `boot-r33-permissive.img` | 對應的 r33 核心 `boot` 映像（已刷過 r30/r31/r32 者可直接於 TWRP 用 Install Image 刷入 Boot 分區） |
+| `SHA256SUMS-20261229` | SHA256 校驗碼 |
 
 校驗（下載後用 `sha256sum 檔名` 比對）：
 ```
-789badcc419af383fd418b1eab708bcd224097072e282f51bd844eadd631ba1f  lineage-20.0-20261228-UNOFFICIAL-r2-trhpltexx-permissive.zip
-f3b89896a992811c45419e89501d95aa55bd0669668bc525d25c5b2dda948c37  boot-r32-permissive.img
+194b780b83ccf810000d65769e3c0142255793a181996d84d2f3cb88aecf7e68  lineage-20.0-20261229-UNOFFICIAL-trhpltexx-permissive.zip
+f3ca026f598b2e07634720fa491a2074ab0343a5cdfad59af2bed38c71c7a206  boot-r33-permissive.img
 ```
 
 ## 來源與致謝
@@ -53,9 +53,11 @@ f3b89896a992811c45419e89501d95aa55bd0669668bc525d25c5b2dda948c37  boot-r32-permi
 - N910U 通訊元件使用 ananjaser 樹裡的 N910U RIL（`cbd -t xmm72xx_lli`、`libsec-ril.so`）。
 
 ## 功能狀態（實機已成功開機，持續收尾中）
-- **已於實機開機驗證正常（r31 log 確認）：** 完整開機進 LineageOS 20 畫面（`sys.boot_completed=1`）、Mali-T760 GPU／顯示、觸控、Wacom S-Pen、喇叭音效、NFC、LTE 行動網路 `rild` 初始化、SSP 感測器中樞、相機服務、電池／充電與 `dwc3` USB。
-- **r32 已套用修正、待實機驗收：** 藍牙即時排程（關閉 `CONFIG_RT_GROUP_SCHED`）、Wi‑Fi `wlan0`（關閉 `CONFIG_DEFERRED_INITCALLS`）、MFC 非 DRM 硬體視訊解碼。
-- **後續收尾項目：** 喚回大核 `cpu4–7`（根治早期 `0x1406` 外部中止，目前 r31/r32 先以 4 顆小核穩定開機）、補齊 SELinux 規則並切回 Enforcing、移除 `TEST ONLY` 診斷補丁。
+- **已於實機開機驗證正常（r31／r32 log 確認）：**
+  - **r31 首次完整開機進 LineageOS 20 系統**（`sys.boot_completed=1`）：Mali-T760 GPU／顯示、觸控、Wacom S-Pen、喇叭音效、軟體視訊編解碼（`mediaswcodec`）、NFC、LTE 行動網路 `rild` 初始化、SSP 感測器中樞、相機服務、電池／充電與 `dwc3` USB。
+  - **r32 進一步驗證成功**：**Wi‑Fi（`wlan0`）**（關閉 `CONFIG_DEFERRED_INITCALLS`，成功載入 `bcmdhd_sta.bin`／`nvram_net.txt` 並啟動 `WifiScanningService`）、**即時排程 `SCHED_FIFO`**（關閉 `CONFIG_RT_GROUP_SCHED`，`SurfaceFlinger` 與 `SensorService` 零警告）、以及**移除舊臨時鎖頻 `R19INT`/`R20CPU`**（開機到 Phase 550 快了約 15 秒）；但 r32 測試的非 DRM MFC 硬體初始化仍在 Phase 550 凍結。
+- **r33（最新，待實機驗收桌面 Wi‑Fi 連線與藍牙配對）：** 恢復 r31 已驗證 100% 穩定的 MFC `-ENODEV` 繞過（維持 `mediaswcodec` 軟體編解碼直進桌面），並完整保留上述三項 r32 已驗證修正。
+- **後續收尾項目：** 喚回大核 `cpu4–7`（根治早期 `0x1406` 外部中止，目前先以 4 顆小核穩定開機）、MFC 硬體視訊解碼、補齊 SELinux 規則並切回 Enforcing、移除 `TEST ONLY` 診斷補丁。
 
 ## 優化（只保留低風險項目，沒有超頻或降壓）
 | 項目 | 內容 | 還原方法 |
@@ -86,7 +88,7 @@ f3b89896a992811c45419e89501d95aa55bd0669668bc525d25c5b2dda948c37  boot-r32-permi
 
 ## English summary
 Unofficial LineageOS 20 (Android 13) for the Samsung Galaxy Note 4 **SM-N910U (trhpltexx)**, userdebug, ARM 32-bit.
-**Boot-tested on SM-N910U — boots into LineageOS 20 UI (`sys.boot_completed=1`, verified since r31; latest: r32).** **N910U only — do not flash on an N910C**, which would break the modem.
+**Boot-tested on SM-N910U — boots into LineageOS 20 UI (`sys.boot_completed=1`, first booted on r31; r32 confirmed Wi-Fi `wlan0` + `SCHED_FIFO` + faster boot; latest: r33 restoring MFC `-ENODEV` bypass while keeping all r32 fixes).** **N910U only — do not flash on an N910C**, which would break the modem.
 
 The installer checks the device name (`trhpltexx` or `trhplte`) and the Samsung bootloader string, which must start with `N910U`.
 It reads the bootloader string from `ro.bootloader`, `ro.boot.bootloader`, `androidboot.bootloader=` in `/proc/cmdline`, and `/efs/imei/mps_code*`.

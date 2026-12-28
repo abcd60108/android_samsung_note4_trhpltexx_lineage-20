@@ -1,0 +1,133 @@
+From e88e2ed1b88577cba13d506809260f5f818b31fb Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@local>
+Date: Tue, 29 Dec 2026 00:00:06 +0800
+Subject: [PATCH] exynos5433: r33 TEST ONLY - restore s5p_mfc_open -ENODEV
+ bypass (keep BT/WiFi/DVFS fixes)
+
+---
+ drivers/media/platform/exynos/mfc/s5p_mfc.c   | 68 +++++++++++++++----
+ .../media/platform/exynos/mfc/s5p_mfc_ctrl.c  |  2 +-
+ 2 files changed, 54 insertions(+), 16 deletions(-)
+
+diff --git a/drivers/media/platform/exynos/mfc/s5p_mfc.c b/drivers/media/platform/exynos/mfc/s5p_mfc.c
+index cf4e1874e..6f4acfa88 100644
+--- a/drivers/media/platform/exynos/mfc/s5p_mfc.c
++++ b/drivers/media/platform/exynos/mfc/s5p_mfc.c
+@@ -2144,6 +2144,16 @@ static int s5p_mfc_open(struct file *file)
+ 
+ 	mfc_debug(2, "mfc driver open called\n");
+ 
++	/* N910U r33 TEST ONLY: R29PC caught OnBootPhase_550 hard lockup inside
++	 * s5p_mfc_open() immediately after exynos_smc(SMC_DRM_FW_LOADING) (line 2313).
++	 * Even non-DRM instances enter SMC_DRM_* / s5p_mfc_request_sec_pgtable() /
++	 * MFCBUF_DRM in mfc_init_hw(). Bypass s5p_mfc_open() cleanly (-ENODEV) so
++	 * Android falls back to software codecs and boots past OnBootPhase_550.
++	 */
++	pr_info_once("R33MFC: s5p_mfc_open bypassed (-ENODEV) to keep boot stable while testing BT+WiFi (pid=%d comm=%s)\n",
++		     current->pid, current->comm);
++	return -ENODEV;
++
+ 	if (!dev) {
+ 		mfc_err("no mfc device to run\n");
+ 		goto err_no_device;
+@@ -2160,12 +2170,6 @@ static int s5p_mfc_open(struct file *file)
+ 		ret = -ENOENT;
+ 		goto err_node_type;
+ 	}
+-	if (is_drm_node(node)) {
+-		pr_info_ratelimited("R32MFC: reject DRM node=%d with -ENODEV (%s pid=%d)\n",
+-				    node, current->comm, current->pid);
+-		ret = -ENODEV;
+-		goto err_node_type;
+-	}
+ 
+ 	dev->num_inst++;	/* It is guarded by mfc_mutex in vfd */
+ 
+@@ -2287,11 +2291,49 @@ static int s5p_mfc_open(struct file *file)
+ 		if (ret)
+ 			goto err_fw_load;
+ 
+-		/* R32MFC: skip TrustZone SMC_DRM_* / sec_pgtable for non-DRM decode */
+-		dev->is_support_smc = 0;
+-		dev->drm_fw_status = 0;
+-		pr_info("R32MFC: normal fw loaded (%zu B), skipping SMC_DRM_* (node=%d %s pid=%d)\n",
+-			dev->fw_size, node, current->comm, current->pid);
++		/* Check for supporting smc */
++		ret = exynos_smc(SMC_DCPP_SUPPORT, 0, 0, 0);
++		if (ret) {
++			dev->is_support_smc = 0;
++		} else {
++			dev->is_support_smc = 1;
++			if (!dev->drm_fw_info.ofs) {
++				mfc_err_ctx("DRM F/W buffer is not allocated.\n");
++				dev->drm_fw_status = 0;
++			} else {
++				uint32_t nfw_base, fw_base, sectbl_base, offset;
++				uint32_t nfw_start, fw_start;
++				size_t fw_size, size;
++
++				ion_exynos_contig_heap_info(ION_EXYNOS_ID_MFC_NFW, &nfw_base, &size);
++				ion_exynos_contig_heap_info(ION_EXYNOS_ID_MFC_FW, &fw_base, &fw_size);
++				ion_exynos_contig_heap_info(ION_EXYNOS_ID_SECTBL, &sectbl_base, &size);
++
++				offset = dev->drm_fw_info.ofs - fw_base;
++				nfw_start = nfw_base + offset;
++				fw_start = fw_base + offset;
++
++				ret = exynos_smc(SMC_DRM_SECMEM_INFO, sectbl_base, fw_base, fw_size);
++				if (ret < 0) {
++					mfc_err("Fail to pass secure page table base address. ret = %d\n", ret);
++					dev->drm_fw_status = 0;
++				}
++
++				ret = exynos_smc(SMC_DRM_FW_LOADING, fw_start, nfw_start, dev->fw_size);
++				if (ret) {
++					mfc_err_ctx("MFC DRM F/W(%x) is skipped\n", ret);
++					dev->drm_fw_status = 0;
++				} else {
++					dev->drm_fw_status = 1;
++				}
++
++				ret = s5p_mfc_request_sec_pgtable(dev);
++				if (ret < 0) {
++					mfc_err("Fail to make MFC secure sysmmu page tables. ret = %d\n", ret);
++					dev->drm_fw_status = 0;
++				}
++			}
++		}
+ #else
+ 		/* Load the FW */
+ 		if (!dev->fw_status) {
+@@ -2324,16 +2366,12 @@ static int s5p_mfc_open(struct file *file)
+ 		dev->preempt_ctx = MFC_NO_INSTANCE_SET;
+ 		dev->curr_ctx_drm = ctx->is_drm;
+ 
+-		pr_info("R32MFC: power_on+clk_parent ok, calling s5p_mfc_init_hw\n");
+ 		/* Init the FW */
+ 		ret = s5p_mfc_init_hw(dev);
+ 		if (ret) {
+-			pr_err("R32MFC: s5p_mfc_init_hw failed ret=%d\n", ret);
+ 			mfc_err_ctx("Failed to init mfc h/w\n");
+ 			goto err_hw_init;
+ 		}
+-		pr_info("R32MFC: s5p_mfc_init_hw OK (node=%d %s pid=%d)\n",
+-			node, current->comm, current->pid);
+ 	}
+ 
+ 	mfc_info_ctx("MFC open completed [%d:%d] dev = %p, ctx = %p\n",
+diff --git a/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c b/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c
+index 008bb8c2b..d57339bd4 100644
+--- a/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c
++++ b/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c
+@@ -478,7 +478,7 @@ int mfc_init_hw(struct s5p_mfc_dev *dev, enum mfc_buf_usage_type buf_type)
+ 			s5p_mfc_clock_off(dev);
+ 			dev->curr_ctx_drm = curr_ctx_backup;
+ 			s5p_mfc_clock_on_with_base(dev, MFCBUF_NORMAL);
+-		} else if (buf_type == MFCBUF_NORMAL && dev->drm_fw_status) {
++		} else if (buf_type == MFCBUF_NORMAL) {
+ 			s5p_mfc_clock_off(dev);
+ 			dev->curr_ctx_drm = 1;
+ 			s5p_mfc_clock_on_with_base(dev, MFCBUF_DRM);
+-- 
+2.47.3
+

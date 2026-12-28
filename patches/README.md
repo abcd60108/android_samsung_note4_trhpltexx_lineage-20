@@ -256,3 +256,5 @@ only the build counter went up). The r12 boot froze at 18.103 s (phase 550). The
 rhythm up to 18.050/18.055 s, 0.049 s before the persisted log ended, so the kernel timers/workqueues were still
 
 - `kernel/samsung/universal5433/test-only-r32/` — r32 TEST ONLY (`#51`): disable `CONFIG_RT_GROUP_SCHED` (fixes Bluetooth 6x SIGABRT + SurfaceFlinger/SensorService `SCHED_FIFO`, with `rq_of_rt_rq` fix in `kernel/sched/rt.c`), disable `CONFIG_DEFERRED_INITCALLS` (fixes Wi-Fi `bcmdhd4358` `dhd_module_init` creating `wlan0`), fix MFC non-DRM HW decode path (skip `SMC_DRM_*` & guard `MFCBUF_DRM`, reject DRM nodes with `-ENODEV`), and remove obsolete `R19INT`/`R20CPU` frequency pins (keeps `R30CPU` 4 little cores).
+
+- `kernel/samsung/universal5433/test-only-r33/` — r33 TEST ONLY (`#52`): restore proven `s5p_mfc_open()` `-ENODEV` bypass (`R33MFC:`, using `mediaswcodec`) so the device boots cleanly to LineageOS 20 UI while keeping all 3 verified r32 fixes: Wi-Fi `wlan0` (`CONFIG_DEFERRED_INITCALLS` off), Bluetooth/`SCHED_FIFO` (`CONFIG_RT_GROUP_SCHED` off + `kernel/sched/rt.c` fix), and removal of `R19INT`/`R20CPU` frequency pins.
