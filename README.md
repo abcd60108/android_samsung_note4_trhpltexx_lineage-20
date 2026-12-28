@@ -1,7 +1,7 @@
 # Samsung Galaxy Note 4 SM-N910U (trhpltexx) – 非官方 LineageOS 20 (Android 13)
 
-> ⚠️ **這是測試版，還沒有在實機上開機測試過，不保證穩定。**
-> 刷機有風險，請先完整備份（**一定要包含 EFS**）。
+> 🎉 **實機已成功開機進入 LineageOS 20 系統！**
+> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新測試版：**`v20.0-20261228-trhpltexx-r32`**），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
 
 > 🛑 **只適用 SM-N910U。請勿刷在 N910C（或其他 N910 機型）上，會把通訊弄壞。**
 > 安裝程式會檢查兩件事：
@@ -30,23 +30,18 @@
 - 核心：Linux 3.10.27，以 ananjaser1211 的 18.1 核心為底，加上通用的 eBPF 回溯移植（apq8084 `bpf` 分支）。
 
 ## 下載
-請到 [Releases](../../releases) 下載 `v20.0-20261209-trhpltexx`（pre-release）：
+請到 [Releases](../../releases) 下載最新測試版 **`v20.0-20261228-trhpltexx-r32`**（pre-release，核心 `#51`，建立在已實機開機的 r31 基礎上並補齊藍牙、Wi-Fi 與 MFC 硬解修正）：
 
 | 檔案 | 說明 |
 |---|---|
-| `lineage-20.0-20261209-UNOFFICIAL-trhpltexx-enforcing.zip` | **主要版本**，SELinux **強制模式 (enforcing)** |
-| `lineage-20.0-20261209-UNOFFICIAL-trhpltexx-permissive.zip` | **備用版本**，SELinux **寬鬆模式 (permissive)**。主要版本開不了機或功能異常時用 |
-| `boot-enforcing.img` / `boot-permissive.img` | 對應的 boot 映像 |
-| `SHA256SUMS` | 校驗碼 |
-
-兩個 zip 的差別只有 boot.img 的 SELinux 設定，其他內容相同；兩個都有上面的 N910U 檢查。
+| `lineage-20.0-20261228-UNOFFICIAL-r2-trhpltexx-permissive.zip` | **最新完整測試安裝包**（SELinux permissive，含 N910U 專用防呆檢查；TWRP 刷機時「Zip signature verification」維持預設不勾選） |
+| `boot-r32-permissive.img` | 對應的 r32 核心 `boot` 映像（已刷過 r30/r31 者可直接於 TWRP 用 Install Image 刷入 Boot 分區） |
+| `SHA256SUMS-20261228-r2` | SHA256 校驗碼 |
 
 校驗（下載後用 `sha256sum 檔名` 比對）：
 ```
-e915477ed63a522063e3815bb583d0de5894c297003ca523304a5bba6c88c8c5  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-enforcing.zip
-71e4b677d5abe67d48766220c7395d33c17fa0e68043f59f52efdbeaa6e1e247  lineage-20.0-20261209-UNOFFICIAL-trhpltexx-permissive.zip
-45ac5bcbe96e7c2eedccdf84d7ad2c3e436a0c685c3d1b39a0c68764d7c0d7bf  boot-enforcing.img
-e12c68346afe1cd461d14284a385de010ac7fa7c165e2f9a3d1d12c6751d766a  boot-permissive.img
+789badcc419af383fd418b1eab708bcd224097072e282f51bd844eadd631ba1f  lineage-20.0-20261228-UNOFFICIAL-r2-trhpltexx-permissive.zip
+f3b89896a992811c45419e89501d95aa55bd0669668bc525d25c5b2dda948c37  boot-r32-permissive.img
 ```
 
 ## 來源與致謝
@@ -57,10 +52,10 @@ e12c68346afe1cd461d14284a385de010ac7fa7c165e2f9a3d1d12c6751d766a  boot-permissiv
 - **沒有使用** Lucaa1、salih4187、meronmert1 的 LOS20 / 19.1 樹或它們的 commit。
 - N910U 通訊元件使用 ananjaser 樹裡的 N910U RIL（`cbd -t xmm72xx_lli`、`libsec-ril.so`）。
 
-## 功能狀態（尚未實機驗證）
-**預期可用：** 開機、螢幕、觸控。
-**風險較高、需要實測：** 通話 / 行動數據（RIL、cbd）、Wi‑Fi（改用 AOSP Wi‑Fi HAL）、相機（camera provider 改成獨立程序）、藍牙、GPS、感應器。
-**關機後耗電：** 在程式碼裡找不到明確原因（數據機關機流程 `modem_shutdown()` 和 `sec_power_off` 看起來正常），需要實機測量。已移除開機會一直寫紀錄的 `loggy` 服務。
+## 功能狀態（實機已成功開機，持續收尾中）
+- **已於實機開機驗證正常（r31 log 確認）：** 完整開機進 LineageOS 20 畫面（`sys.boot_completed=1`）、Mali-T760 GPU／顯示、觸控、Wacom S-Pen、喇叭音效、NFC、LTE 行動網路 `rild` 初始化、SSP 感測器中樞、相機服務、電池／充電與 `dwc3` USB。
+- **r32 已套用修正、待實機驗收：** 藍牙即時排程（關閉 `CONFIG_RT_GROUP_SCHED`）、Wi‑Fi `wlan0`（關閉 `CONFIG_DEFERRED_INITCALLS`）、MFC 非 DRM 硬體視訊解碼。
+- **後續收尾項目：** 喚回大核 `cpu4–7`（根治早期 `0x1406` 外部中止，目前 r31/r32 先以 4 顆小核穩定開機）、補齊 SELinux 規則並切回 Enforcing、移除 `TEST ONLY` 診斷補丁。
 
 ## 優化（只保留低風險項目，沒有超頻或降壓）
 | 項目 | 內容 | 還原方法 |
@@ -91,7 +86,7 @@ e12c68346afe1cd461d14284a385de010ac7fa7c165e2f9a3d1d12c6751d766a  boot-permissiv
 
 ## English summary
 Unofficial LineageOS 20 (Android 13) for the Samsung Galaxy Note 4 **SM-N910U (trhpltexx)**, userdebug, ARM 32-bit.
-**NOT boot-tested.** **N910U only — do not flash on an N910C**, which would break the modem.
+**Boot-tested on SM-N910U — boots into LineageOS 20 UI (`sys.boot_completed=1`, verified since r31; latest: r32).** **N910U only — do not flash on an N910C**, which would break the modem.
 
 The installer checks the device name (`trhpltexx` or `trhplte`) and the Samsung bootloader string, which must start with `N910U`.
 It reads the bootloader string from `ro.bootloader`, `ro.boot.bootloader`, `androidboot.bootloader=` in `/proc/cmdline`, and `/efs/imei/mps_code*`.
