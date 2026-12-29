@@ -1,7 +1,7 @@
 # Samsung Galaxy Note 4 SM-N910U (trhpltexx) – 非官方 LineageOS 20 (Android 13)
 
 > 🎉 **實機已成功開機進入 LineageOS 20 系統！**
-> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新已發布測試版：**`v20.0-20261229-trhpltexx-r36`**；`r37`／`r38` 測試版已應使用者要求自 GitHub 撤下；本地已建立 **r39**，尚未發布及實機測試），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
+> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新已發布測試版：**`v20.0-20261229-trhpltexx-r37`**（新 r37，尚未實機測試）；可正常開機的版本為 **`v20.0-20261229-trhpltexx-r36`**；舊 r37／舊 r38（已刪除）的 GitHub 發布已應使用者要求移除），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
 
 > 🛑 **只適用 SM-N910U。請勿刷在 N910C（或其他 N910 機型）上，會把通訊弄壞。**
 > 安裝程式會檢查兩件事：
@@ -68,17 +68,17 @@
 f8cce84be5cdc539d401dab07d1f41d8b1bc1b1f54b3b5ed050dd2d36f164796  lineage-20.0-20261229-UNOFFICIAL-r4-trhpltexx-permissive.zip
 ```
 
-### r39 本地測試包（尚未發布）
-預定 tag：`v20.0-20261229-trhpltexx-r39`（`r37`、`r38` 已自 GitHub 撤下，現從 `r37` 重新出發採方向 1）。在 r37 系統映像（保留相機 `media graphics` 群組與 r36 Camera HAL1）基礎上替換核心 `#55`（`R39PDCAM`，僅放行相機三個電源域 `pd-cam1`/`pd-cam0`/`pd-isp` 走原廠 Runtime PM 流程，不含 `R38CAM1`）；從 r36 升級**必須刷完整 ZIP**。若仍卡開機，請在 TWRP 刷回 **r36** 完整包。
+### r37 測試包（已發布：`v20.0-20261229-trhpltexx-r37`，新 r37）
+版本編號從 r37 重新開始。此版本以核心 `#53`（不含舊 r38 的 `R38CAM1`）為基礎，核心 `#55` 採方向 1：僅放行相機三個電源域 `pd-cam1`/`pd-cam0`/`pd-isp` 走原廠 Runtime PM 流程。核心日誌標記保留原本的 `R39PDCAM` 名稱。系統映像 = r36 + 相機服務的 `media graphics` 群組。**必須刷完整 ZIP**。若卡住或重開，請先在 TWRP 擷取日誌，再刷回 **r36** 完整包；下一次測試編號為 **r38**。
 
 | 檔案 | 說明 |
 |---|---|
-| `lineage-20.0-20261229-UNOFFICIAL-r7-trhpltexx-permissive.zip` | r39 完整測試安裝包：r37 系統映像 + 核心 `#55`（`R39PDCAM`，僅放行 `pd-cam1`/`pd-cam0`/`pd-isp` 原廠 Runtime PM） |
-| `boot-r39-permissive.img` | 對應的 r39 核心 `#55` `boot` 映像（ramdisk 與 r34–r37 一致） |
-| `SHA256SUMS-20261229-r7` | r39 SHA256 校驗碼 |
+| `lineage-20.0-20261229-UNOFFICIAL-r7-trhpltexx-permissive.zip` | r37 完整測試安裝包：r36 系統映像 + 相機群組權限 + 核心 `#55`（`R39PDCAM`） |
+| `boot-r37-permissive.img` | 對應的 r37 核心 `#55` `boot` 映像（ramdisk 與 r34–r36 一致） |
+| `SHA256SUMS-20261229-r7` | r37 SHA256 校驗碼 |
 
 ```
-5916546601043409289d3e6cd289ecaa1a4e60aabafb02ad4ed6772e453393ce  boot-r39-permissive.img
+5916546601043409289d3e6cd289ecaa1a4e60aabafb02ad4ed6772e453393ce  boot-r37-permissive.img
 b3de7f01bf0d464702929ba58fa4b6d79cc761bec7c2dace5b4e35c06f94598d  lineage-20.0-20261229-UNOFFICIAL-r7-trhpltexx-permissive.zip
 ```
 
@@ -105,11 +105,11 @@ b3de7f01bf0d464702929ba58fa4b6d79cc761bec7c2dace5b4e35c06f94598d  lineage-20.0-2
   - **修正內容：** 音訊 HAL 改用 `/dev/binder`；`cpboot-daemon` 改於 `sys.boot_completed=1` 後啟動；保留 r34 核心 #53、Wi‑Fi 修正、13 項藍牙設定檔、MFC `-ENODEV` 繞過及 4 顆小核心。
 - **r36（已發布，實機部分驗收）：**
   - **實機結果：** `libcameraservice` HAL1 補回生效，`cameraserver` 成功列舉後鏡頭（`device@1.0/legacy/0`）。但打開後鏡頭時 `exynos_v4l2_open(/dev/video109)` 失敗（`ret(-1)` → `ret(-38)`），導致 `libexynoscamera.so` 在 `setOISNode` 發生 `SIGSEGV` 並反覆重啟，前鏡頭與手電筒受連累。
-- **r37／r38（已自 GitHub 撤下，保留實機紀錄作依據）：**
-  - **r37 實機結果：** 補上 `media graphics` 群組後成功開啟 `/dev/video109`，但於 `mux_set_parent (mout_sclk_isp_spi0_user)` 逾時觸發 `WDTRESET`。
-  - **r38 實機結果：** 單獨為 `gate_top_cam1` 補 `CLK_IGNORE_UNUSED` 後，順利通過時脈切換、SPI 讀取 FROM 校正資料（`H16LSHA00SM`）與載入兩支韌體，並讀出 `Companion version: 0x00b0`，但於下一步寫入協同晶片 I2C（`i2c@14130000`）時再度觸發 `WDTRESET`，確認不能逐顆補時脈。
-- **r39（本地測試包，方向 1，待實機驗收）：**
-  - **僅放行相機三個電源域走原廠 Runtime PM（`R39PDCAM`，核心 `#55`）：** 從 r37（核心 `#53`，不含 `R38CAM1`）重新出發，在 `arch/arm/mach-exynos/pm_domains.c` 放行 `pd-cam1`、`pd-cam0`、`pd-isp` 走原廠斷電／上電流程（開機末期只關這三個域，其餘維持 `R29PD` 常開），讓相機開啟時完整執行原廠 `on_pre`/`on_post`（18 條 gateclks、CMU 還原、ISP/INT 通知、`SYSREG_CAM1` NoC timeout／動態時脈門控、BTS）。若方向 1 失敗則依序測試方向 2（r40，不斷電補跑相機初始化）與方向 3（撤除 `R29PD`/`DIAG-F`）。
+- **舊 r37／舊 r38（已刪除）：** GitHub 發布已刪除，以下保留實機紀錄作為依據。
+  - **舊 r37 實機結果：** 補上 `media graphics` 群組後成功開啟 `/dev/video109`，但於 `mux_set_parent (mout_sclk_isp_spi0_user)` 逾時觸發 `WDTRESET`。
+  - **舊 r38 實機結果：** 單獨為 `gate_top_cam1` 補 `CLK_IGNORE_UNUSED` 後，順利通過時脈切換、SPI 讀取 FROM 校正資料（`H16LSHA00SM`）與載入兩支韌體，並讀出 `Companion version: 0x00b0`，但於下一步寫入協同晶片 I2C（`i2c@14130000`）時再度觸發 `WDTRESET`，確認不能逐顆補時脈。
+- **r37（新，已發布，方向 1，待實機驗收）：**
+  - **僅放行相機三個電源域走原廠 Runtime PM（`R39PDCAM`，核心 `#55`）：** 從核心 `#53`（不含 `R38CAM1`）重新出發，在 `arch/arm/mach-exynos/pm_domains.c` 放行 `pd-cam1`、`pd-cam0`、`pd-isp` 走原廠斷電／上電流程（開機末期只關這三個域，其餘維持 `R29PD` 常開），讓相機開啟時完整執行原廠 `on_pre`/`on_post`（18 條 gateclks、CMU 還原、ISP/INT 通知、`SYSREG_CAM1` NoC timeout／動態時脈門控、BTS）。日誌標記 `R39PDCAM` 保留建置時的名稱。若方向 1 失敗，下一次測試（r38）改用方向 2（不斷電補跑相機初始化），再失敗則測試方向 3（撤除 `R29PD`/`DIAG-F`）。
 - **後續收尾項目：** 喚回大核 `cpu4–7`（根治早期 `0x1406` 外部中止，目前先以 4 顆小核穩定開機）、MFC 硬體視訊解碼、補齊 SELinux 規則並切回 Enforcing、移除 `TEST ONLY` 診斷補丁。
 
 ## 優化（只保留低風險項目，沒有超頻或降壓）
@@ -141,7 +141,7 @@ b3de7f01bf0d464702929ba58fa4b6d79cc761bec7c2dace5b4e35c06f94598d  lineage-20.0-2
 
 ## English summary
 Unofficial LineageOS 20 (Android 13) for the Samsung Galaxy Note 4 **SM-N910U (trhpltexx)**, userdebug, ARM 32-bit.
-**Boot-tested on SM-N910U — boots into LineageOS 20 UI (`sys.boot_completed=1`, first booted on r31; r32 confirmed Wi-Fi `wlan0` + `SCHED_FIFO` + faster boot; r33 confirmed Bluetooth turns on, scans and pairs; r34 verified working Wi-Fi with IPv4, IPv6 and DNS; r35 confirmed Bluetooth connects cleanly without ANR alongside working Wi-Fi, with audio playback and SIM testing pending, and identified that LOS20's libcameraservice rejects HAL1 device@1.0; r36 confirmed HAL1 enumeration works but hit EACCES opening /dev/video109 because vendor.camera-provider-2-4 lacked the media/graphics groups; local r37 adds media and graphics groups to android.hardware.camera.provider@2.4-service.rc).** **N910U only — do not flash on an N910C**, which would break the modem.
+**Boot-tested on SM-N910U — boots into LineageOS 20 UI (`sys.boot_completed=1`, first booted on r31; r32 confirmed Wi-Fi `wlan0` + `SCHED_FIFO` + faster boot; r33 confirmed Bluetooth turns on, scans and pairs; r34 verified working Wi-Fi with IPv4, IPv6 and DNS; r35 confirmed Bluetooth connects cleanly without ANR alongside working Wi-Fi, with audio playback and SIM testing pending, and identified that LOS20's libcameraservice rejects HAL1 device@1.0; r36 confirmed HAL1 enumeration works but hit EACCES opening /dev/video109 because vendor.camera-provider-2-4 lacked the media/graphics groups; r37 (including its earlier attempt) adds media and graphics groups to android.hardware.camera.provider@2.4-service.rc).** **N910U only — do not flash on an N910C**, which would break the modem.
 
 The installer checks the device name (`trhpltexx` or `trhplte`) and the Samsung bootloader string, which must start with `N910U`.
 It reads the bootloader string from `ro.bootloader`, `ro.boot.bootloader`, `androidboot.bootloader=` in `/proc/cmdline`, and `/efs/imei/mps_code*`.
