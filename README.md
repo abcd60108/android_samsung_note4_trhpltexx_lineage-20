@@ -83,7 +83,7 @@ b3de7f01bf0d464702929ba58fa4b6d79cc761bec7c2dace5b4e35c06f94598d  lineage-20.0-2
 ```
 
 
-### r38 測試包（本機已完成，尚未上傳）
+### r38 測試包（已發布：`v20.0-20261229-trhpltexx-r38`）
 以新 r37 為基礎，只更新 /system/lib/libcameraservice.so。核心不動，boot.img 與新 r37（核心 #55，R39PDCAM）完全相同。**必須刷完整 ZIP**。預定標籤 v20.0-20261229-trhpltexx-r38。若卡住或重開，請先在 TWRP 擷取日誌，再刷回 **r36** 完整包。
 
 | 檔案 | 說明 |
@@ -93,6 +93,18 @@ b3de7f01bf0d464702929ba58fa4b6d79cc761bec7c2dace5b4e35c06f94598d  lineage-20.0-2
 
 ```
 81a1469e87bbdef69d71c183f64226a1cd1198cda508354e401b6af75b8e91e3  lineage-20.0-20261229-UNOFFICIAL-r8-trhpltexx-permissive.zip
+```
+
+### r39 測試包（已發布：`v20.0-20261229-trhpltexx-r39`）
+以 r38 為基礎，只更新 `/system/lib/libcameraservice.so`（於 `HidlDeviceInfo1` 實作最小化 `getCameraCharacteristics`，回傳 `FLASH_INFO_AVAILABLE`、`LENS_FACING`、`SENSOR_ORIENTATION`、`INFO_SUPPORTED_HARDWARE_LEVEL=LEGACY`，修復快速設定手電筒 `FlashlightController` 因 `-38` 無法初始化的問題；不改動核心、`boot.img` 與 `n910u_blcheck.sh`）。**必須刷完整 ZIP**。預定標籤 `v20.0-20261229-trhpltexx-r39`。若異常請先在 TWRP 擷取日誌，再刷回 **r38** 完整包。
+
+| 檔案 | 說明 |
+|---|---|
+| `lineage-20.0-20261229-UNOFFICIAL-r9-trhpltexx-permissive.zip` | r39 完整測試安裝包：r38 系統映像 + HAL1 手電筒修正；`boot.img` 與 r38 相同 |
+| `SHA256SUMS-20261229-r9` | r39 SHA256 校驗碼 |
+
+```
+be0c97dafa37576dbc27a676d11f54bfea629c379f26a7b30271cf7d8dd33214  lineage-20.0-20261229-UNOFFICIAL-r9-trhpltexx-permissive.zip
 ```
 
 ## 來源與致謝

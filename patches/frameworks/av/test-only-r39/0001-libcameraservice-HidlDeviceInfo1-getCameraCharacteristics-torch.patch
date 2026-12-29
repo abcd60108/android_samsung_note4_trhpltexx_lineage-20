@@ -1,0 +1,53 @@
+diff --git a/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp b/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp
+index 1dd5511..0bf90bc 100644
+--- a/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp
++++ b/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp
+@@ -1199,6 +1199,33 @@ status_t HidlProviderInfo::HidlDeviceInfo1::getCameraInfo(
+     return OK;
+ }
+ 
++status_t HidlProviderInfo::HidlDeviceInfo1::getCameraCharacteristics(
++        bool /*overrideForPerfClass*/,
++        CameraMetadata *characteristics,
++        bool /*overrideToPortrait*/) {
++    if (characteristics == nullptr) return BAD_VALUE;
++
++    characteristics->clear();
++
++    uint8_t flashAvailable = mHasFlashUnit
++            ? ANDROID_FLASH_INFO_AVAILABLE_TRUE
++            : ANDROID_FLASH_INFO_AVAILABLE_FALSE;
++    characteristics->update(ANDROID_FLASH_INFO_AVAILABLE, &flashAvailable, 1);
++
++    uint8_t lensFacing = (mInfo.facing == hardware::CAMERA_FACING_FRONT)
++            ? ANDROID_LENS_FACING_FRONT
++            : ANDROID_LENS_FACING_BACK;
++    characteristics->update(ANDROID_LENS_FACING, &lensFacing, 1);
++
++    int32_t sensorOrientation = mInfo.orientation;
++    characteristics->update(ANDROID_SENSOR_ORIENTATION, &sensorOrientation, 1);
++
++    uint8_t hwLevel = ANDROID_INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY;
++    characteristics->update(ANDROID_INFO_SUPPORTED_HARDWARE_LEVEL, &hwLevel, 1);
++
++    return OK;
++}
++
+ status_t HidlProviderInfo::HidlDeviceInfo1::cacheCameraInfo(sp<InterfaceT> interface) {
+     Status status;
+     device::V1_0::CameraInfo cInfo;
+diff --git a/services/camera/libcameraservice/common/hidl/HidlProviderInfo.h b/services/camera/libcameraservice/common/hidl/HidlProviderInfo.h
+index 4f7d472..969e292 100644
+--- a/services/camera/libcameraservice/common/hidl/HidlProviderInfo.h
++++ b/services/camera/libcameraservice/common/hidl/HidlProviderInfo.h
+@@ -106,6 +106,10 @@ struct HidlProviderInfo : public CameraProviderManager::ProviderInfo,
+         virtual status_t getCameraInfo(bool overrideToPortrait,
+                 int *portraitRotation,
+                 hardware::CameraInfo *info) const override;
++        virtual status_t getCameraCharacteristics(
++                bool overrideForPerfClass,
++                CameraMetadata *characteristics,
++                bool overrideToPortrait) override;
+         virtual bool isAPI1Compatible() const override { return true; }
+         virtual status_t dumpState(int fd) override;
+         virtual status_t filterSmallJpegSizes() override;
