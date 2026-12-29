@@ -142,6 +142,30 @@ Fix: in `on post-fs-data` of `/vendor/etc/init/hw/init.universal5433.rc`, add `c
 
 Patch: `patches/device/samsung/trelte-common/test-only-r41/`
 
+### r42 測試包（已發布： `v20.0-20261230-trhpltexx-r42`）
+以 r41 為基礎，修正在 r41 實機測試中失敗的快速設定手電筒。r41 使用了 Android init 不支援的 `chgrp`，開機時記錄為 `Invalid keyword 'chgrp'`，因此權限沒有變更；相機提供者仍無法開啟 `/sys/class/camera/flash/rear_torch_flash`，SystemUI 再次當掉。
+
+r42 在 `on post-fs-data` 中刪除無效的 `chgrp`，改用 `chown media media /sys/class/camera/flash/rear_torch_flash` 和 `chmod 0664 /sys/class/camera/flash/rear_torch_flash`。相機提供者本身屬於 `media` 群組。核心 #55 和 `boot.img` 不變。與 r41 相比，系統中只有 `/vendor/etc/init/hw/init.universal5433.rc` 不同。**必須刷完整 ZIP**。r42 尚未經實機測試。若有異常，請先在 TWRP 擷取日誌，再刷回 **r40**、**r39** 或 **r36**。
+
+| 檔案 | 說明 |
+|---|---|
+| `lineage-20.0-20261230-UNOFFICIAL-r2-trhpltexx-permissive.zip` | r42 完整測試安裝包：修正手電筒節點的 init 權限指令 |
+| `SHA256SUMS-20261230-r2` | r42 SHA256 校驗碼 |
+
+修補檔：`patches/device/samsung/trelte-common/test-only-r42/`。已套用 r41 的 rc 請用 `0001-trelte-common-r42-fix-torch-permissions-from-r41.patch`；r40 或其他尚未套用 r41 rc 修改的原始碼請改用 `0001-alt-trelte-common-r42-fix-torch-permissions-from-r40-source.patch`，兩者擇一。
+
+### r42 test build (released: `v20.0-20261230-trhpltexx-r42`)
+Based on r41, this fixes the Quick Settings flashlight, which failed in the r41 on-device test. r41 used `chgrp`, which Android init does not support; the boot log recorded `Invalid keyword 'chgrp'`, so the permissions never changed. The camera provider still could not open `/sys/class/camera/flash/rear_torch_flash`, and SystemUI crashed again.
+
+In `on post-fs-data`, r42 removes the invalid `chgrp` and uses `chown media media /sys/class/camera/flash/rear_torch_flash` and `chmod 0664 /sys/class/camera/flash/rear_torch_flash`. The camera provider itself belongs to the `media` group. Kernel #55 and `boot.img` are unchanged. Compared with r41, only `/vendor/etc/init/hw/init.universal5433.rc` differs in the system. **Flash the full ZIP.** r42 has not yet been tested on the device. If anything goes wrong, capture logs in TWRP first, then flash **r40**, **r39**, or **r36**.
+
+| File | Description |
+|---|---|
+| `lineage-20.0-20261230-UNOFFICIAL-r2-trhpltexx-permissive.zip` | r42 full test installation package: fixes the init permission commands for the flashlight node |
+| `SHA256SUMS-20261230-r2` | r42 SHA256 checksum |
+
+Patches: `patches/device/samsung/trelte-common/test-only-r42/`. If the r41 rc change is already applied, use `0001-trelte-common-r42-fix-torch-permissions-from-r41.patch`; for r40 or any other source tree without the r41 rc change, use `0001-alt-trelte-common-r42-fix-torch-permissions-from-r40-source.patch` instead. Use only one of the two.
+
 ## 來源與致謝
 - 裝置樹、核心、vendor blob：**ananjaser1211 / universal5433** 組織的 **lineage-18.1** 分支（device trelte-common、trhpltexx、kernel universal5433、proprietary vendor、hardware samsung_slsi）。
 - 系統：**官方 LineageOS lineage-20.0**，由本專案自行升級移植。
