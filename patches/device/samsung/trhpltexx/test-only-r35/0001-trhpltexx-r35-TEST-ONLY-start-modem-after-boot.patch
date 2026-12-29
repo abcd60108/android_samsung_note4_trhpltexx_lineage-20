@@ -1,0 +1,32 @@
+From: N910U LOS20 port <n910u-port@localhost>
+Subject: [PATCH] trhpltexx: r35 TEST ONLY - start modem boot daemon after boot completed
+
+Partially restores the modem daemon disabled by r5 patch 0009.
+The original started cbd on ro.modemloader.done and restarted it at boot completion.
+Start it once at sys.boot_completed=1, after telephony symlinks are created,
+because earlier r2-r4 builds froze around early modem firmware download.
+---
+diff --git a/rootdir/etc/init.baseband.rc b/rootdir/etc/init.baseband.rc
+--- a/rootdir/etc/init.baseband.rc
++++ b/rootdir/etc/init.baseband.rc
+@@ -41,9 +41,7 @@
+ 	disabled
+ 	
+ on property:ro.modemloader.done=1
+-    # N910U r5 TEST BUILD ONLY: modem boot daemon (cbd) kept off to check whether
+-    # the CP firmware download causes the boot freeze seen in r3/r4.
+-    # start cpboot-daemon
++    # r35: cpboot-daemon starts after sys.boot_completed=1.
+     start ril-daemon
+ 	
+ on post-fs-data
+@@ -62,6 +60,6 @@
+     restorecon /data/data/com.android.providers.telephony/shared_prefs
+ 
+     # restart RIL <--> modem stack to account for new locations
+-    # N910U r5 TEST BUILD ONLY: cbd kept off
+-    # restart cpboot-daemon
++    # r35 TEST BUILD: start modem only after Android has completed booting.
++    start cpboot-daemon
+     restart ril-daemon
+\ No newline at end of file

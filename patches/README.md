@@ -260,3 +260,8 @@ rhythm up to 18.050/18.055 s, 0.049 s before the persisted log ended, so the ker
 - `kernel/samsung/universal5433/test-only-r33/` — r33 TEST ONLY (`#52`): restore proven `s5p_mfc_open()` `-ENODEV` bypass (`R33MFC:`, using `mediaswcodec`) so the device boots cleanly to LineageOS 20 UI while keeping all 3 verified r32 fixes: Wi-Fi `wlan0` (`CONFIG_DEFERRED_INITCALLS` off), Bluetooth/`SCHED_FIFO` (`CONFIG_RT_GROUP_SCHED` off + `kernel/sched/rt.c` fix), and removal of `R19INT`/`R20CPU` frequency pins.
 
 - `kernel/samsung/universal5433/test-only-r34/` — r34 TEST ONLY (`#53`, kernel commit `6202ddf5e`): backport the `IFA_FLAGS` (attribute 8) netlink attribute for IPv4 and IPv6, required by Android 13 to recognize IP addresses; also account for `IFA_CACHEINFO` in IPv4 notification allocation. Keeps all r33 settings (MFC `-ENODEV` bypass, `R30CPU` 4 little cores, `CONFIG_RT_GROUP_SCHED` off, `CONFIG_DEFERRED_INITCALLS` off). `ramdisk-bluetooth-profiles.prop` lists the 13 Bluetooth profile properties appended to the boot ramdisk's `/system/etc/ramdisk/build.prop`, so flashing only `boot-r34-permissive.img` applies both fixes.
+
+## r35 TEST ONLY
+
+- hardware/interfaces/test-only-r35/ — r35 TEST ONLY: switch the audio HAL service from /dev/vndbinder to /dev/binder so the Bluetooth audio AIDL provider is visible to the system Bluetooth stack.
+- device/samsung/trhpltexx/test-only-r35/ — r35 TEST ONLY: restore the modem boot daemon (cpboot-daemon), starting it after sys.boot_completed=1 to avoid the early-boot modem freeze risk seen in r2–r4. SIM has not been tested yet. Requires flashing the full r35 ZIP; boot is identical to r34.

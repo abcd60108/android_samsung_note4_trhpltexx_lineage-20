@@ -1,0 +1,21 @@
+From: N910U LOS20 port <n910u-port@localhost>
+Subject: [PATCH] audio service: r35 TEST ONLY - use /dev/binder for Bluetooth audio AIDL
+
+The audio HAL process hosts the android.hardware.bluetooth.audio AIDL provider.
+Using /dev/vndbinder registered that provider with vndservicemanager, where
+the system Bluetooth process could not find it. Main audio and effect HALs
+continue to use HIDL over hwbinder.
+---
+diff --git a/audio/common/all-versions/default/service/service.cpp b/audio/common/all-versions/default/service/service.cpp
+--- a/audio/common/all-versions/default/service/service.cpp
++++ b/audio/common/all-versions/default/service/service.cpp
+@@ -75,7 +75,8 @@
+ int main(int /* argc */, char* /* argv */ []) {
+     signal(SIGPIPE, SIG_IGN);
+ 
+-    ::android::ProcessState::initWithDriver("/dev/vndbinder");
++    // N910U r35: expose the Bluetooth audio AIDL provider to the system Bluetooth stack.
++    ::android::ProcessState::initWithDriver("/dev/binder");
+     // start a threadpool for vndbinder interactions
+     ::android::ProcessState::self()->startThreadPool();
+ 

@@ -1,7 +1,7 @@
 # Samsung Galaxy Note 4 SM-N910U (trhpltexx) – 非官方 LineageOS 20 (Android 13)
 
 > 🎉 **實機已成功開機進入 LineageOS 20 系統！**
-> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新測試版：**`v20.0-20261229-trhpltexx-r34`**），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
+> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新已發布測試版：**`v20.0-20261229-trhpltexx-r34`**；本地已建立 **r35**，尚未發布及實機測試），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
 
 > 🛑 **只適用 SM-N910U。請勿刷在 N910C（或其他 N910 機型）上，會把通訊弄壞。**
 > 安裝程式會檢查兩件事：
@@ -44,6 +44,18 @@
 0a62015bb1358271c25a3b654bee589169506d35aeedf292ef3c811eaa05f514  boot-r34-permissive.img
 ```
 
+### r35 本地測試包（尚未發布）
+預定 tag：`v20.0-20261229-trhpltexx-r35`。修正內容在 system 中，**必須刷完整 ZIP**，只刷 boot 無法套用。
+
+| 檔案 | 說明 |
+|---|---|
+| `lineage-20.0-20261229-UNOFFICIAL-r3-trhpltexx-permissive.zip` | r35 完整測試安裝包：修正藍牙音訊 HAL，並在開機完成後啟動數據機 |
+| `SHA256SUMS-20261229-r3` | r35 SHA256 校驗碼 |
+
+```
+37ce2e01b1181956c96d35e8fac3e4c9095a518c6c15c472b4948ae41bb4fc1a  lineage-20.0-20261229-UNOFFICIAL-r3-trhpltexx-permissive.zip
+```
+
 ## 來源與致謝
 - 裝置樹、核心、vendor blob：**ananjaser1211 / universal5433** 組織的 **lineage-18.1** 分支（device trelte-common、trhpltexx、kernel universal5433、proprietary vendor、hardware samsung_slsi）。
 - 系統：**官方 LineageOS lineage-20.0**，由本專案自行升級移植。
@@ -57,9 +69,15 @@
   - **r31 首次完整開機進 LineageOS 20 系統**（`sys.boot_completed=1`）：Mali-T760 GPU／顯示、觸控、Wacom S-Pen、喇叭音效、軟體視訊編解碼（`mediaswcodec`）、NFC、LTE 行動網路 `rild` 初始化、SSP 感測器中樞、相機服務、電池／充電與 `dwc3` USB。
   - **r32 進一步驗證成功**：**Wi‑Fi（`wlan0`）**（關閉 `CONFIG_DEFERRED_INITCALLS`，成功載入 `bcmdhd_sta.bin`／`nvram_net.txt` 並啟動 `WifiScanningService`）、**即時排程 `SCHED_FIFO`**（關閉 `CONFIG_RT_GROUP_SCHED`，`SurfaceFlinger` 與 `SensorService` 零警告）、以及**移除舊臨時鎖頻 `R19INT`/`R20CPU`**（開機到 Phase 550 快了約 15 秒）；但 r32 測試的非 DRM MFC 硬體初始化仍在 Phase 550 凍結。
 - **r33（實機 log 確認）：** 恢復 r31 的 MFC `-ENODEV` 繞過（維持 `mediaswcodec` 軟體編解碼），76.69 秒開機並穩定運行至使用者關機。**藍牙**可正常開啟、掃描並成功配對裝置，先前的藍牙閃退已消失；但因缺少 Android 13 的藍牙設定檔屬性，配對後無法連線。Wi-Fi 已完成密碼驗證並收到 DHCP 位址，但核心未送出 Android 13 需要的 `IFA_FLAGS`，導致系統顯示無法設定 IP。
-- **r34（最新，待實機驗收）：**
+- **r34（實機 log 確認 Wi‑Fi 可正常上網）：**
+  - **Wi‑Fi 已驗證：** DHCP、IPv4、IPv6、DNS 均正常，網路驗證為 VALIDATED；`unparsable netlink msg` 由 r33 的 97 次降為 0。
+  - **藍牙退步：** 設定檔已啟用，但藍牙音訊 AIDL 服務註冊到 `/dev/vndbinder`，系統端藍牙找不到，造成藍牙反覆 ANR 與閃退。
   - **Wi‑Fi `IFA_FLAGS` 修正：** 核心的 IPv4 與 IPv6 位址通知補上 `IFA_FLAGS`（屬性 8），讓 Android 13 能辨識已取得的 IP 位址。
   - **藍牙設定檔：** 在 boot ramdisk 的 `/system/etc/ramdisk/build.prop` 啟用 13 項標準設定檔屬性（A2DP、AVRCP、HFP、HID、GATT、PAN、OPP、MAP、PBAP、SAP、助聽器），修正配對後顯示沒有可用設定檔的問題。
+- **r35（本地測試包，待實機驗收）：**
+  - **藍牙音訊：** 將音訊 HAL 服務改用 `/dev/binder`，讓系統端藍牙能找到 AIDL 藍牙音訊服務；藍牙音樂尚待實機測試。
+  - **數據機／SIM：** 恢復自 r5 起停用的 `cpboot-daemon`，改在開機完成後啟動，以降低早期開機凍結的風險。SIM 卡與行動網路稍後再測試。
+  - 保留 r34 的核心 #53、Wi‑Fi 修正、13 項藍牙設定檔、MFC `-ENODEV` 繞過及 4 顆小核心。
 - **後續收尾項目：** 喚回大核 `cpu4–7`（根治早期 `0x1406` 外部中止，目前先以 4 顆小核穩定開機）、MFC 硬體視訊解碼、補齊 SELinux 規則並切回 Enforcing、移除 `TEST ONLY` 診斷補丁。
 
 ## 優化（只保留低風險項目，沒有超頻或降壓）
@@ -91,7 +109,7 @@
 
 ## English summary
 Unofficial LineageOS 20 (Android 13) for the Samsung Galaxy Note 4 **SM-N910U (trhpltexx)**, userdebug, ARM 32-bit.
-**Boot-tested on SM-N910U — boots into LineageOS 20 UI (`sys.boot_completed=1`, first booted on r31; r32 confirmed Wi-Fi `wlan0` + `SCHED_FIFO` + faster boot; r33 confirmed Bluetooth turns on, scans and pairs; latest: r34 adds the `IFA_FLAGS` netlink attribute for Wi-Fi IP configuration and enables standard Android 13 Bluetooth profiles in the boot ramdisk, keeping all r33 kernel settings).** **N910U only — do not flash on an N910C**, which would break the modem.
+**Boot-tested on SM-N910U — boots into LineageOS 20 UI (`sys.boot_completed=1`, first booted on r31; r32 confirmed Wi-Fi `wlan0` + `SCHED_FIFO` + faster boot; r33 confirmed Bluetooth turns on, scans and pairs; r34 verified working Wi-Fi with IPv4, IPv6 and DNS; local r35 fixes the Bluetooth audio HAL registration and restores the modem daemon after boot completion, with SIM testing still pending).** **N910U only — do not flash on an N910C**, which would break the modem.
 
 The installer checks the device name (`trhpltexx` or `trhplte`) and the Samsung bootloader string, which must start with `N910U`.
 It reads the bootloader string from `ro.bootloader`, `ro.boot.bootloader`, `androidboot.bootloader=` in `/proc/cmdline`, and `/efs/imei/mps_code*`.
