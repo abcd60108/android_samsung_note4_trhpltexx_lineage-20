@@ -107,6 +107,18 @@ b3de7f01bf0d464702929ba58fa4b6d79cc761bec7c2dace5b4e35c06f94598d  lineage-20.0-2
 be0c97dafa37576dbc27a676d11f54bfea629c379f26a7b30271cf7d8dd33214  lineage-20.0-20261229-UNOFFICIAL-r9-trhpltexx-permissive.zip
 ```
 
+### r40 測試包（已發布：`v20.0-20261229-trhpltexx-r40`）
+以 r39 為基礎，完整移植 Camera2-over-HAL1 舊版轉接層（`android.hardware.camera2.legacy`，22 支 Java 類別 + `libandroid_runtime.so` 原生 JNI + `CameraManager`/`Camera`/`SurfaceUtils` 轉接 + `frameworks/av` `connectLegacy`），重建 `framework.jar`、`boot-framework.{art,oat,vdex}`（及相依 `boot-*` 映像）、`services.{jar,art,odex}`、`libandroid_runtime.so`、`libcamera_client.so`、`libcameraservice.so`，以修復原廠內建 Aperture 相機（同時完整保留並由 `LegacyMetadataMapper` 接手 r39 的手電筒特性查詢）。另於 `/system/build.prop` 預設啟用 `logcatd` 永久記錄（`persist.logd.logpersistd=logcatd`、`buffer=all`、`size=64`），方便追蹤偶發按返回鍵重開問題。核心不動，`boot.img` 與 r37–r39（核心 `#55`，`R39PDCAM`）完全相同。**必須刷完整 ZIP**。預定標籤 `v20.0-20261229-trhpltexx-r40`。若異常請先在 TWRP 擷取日誌，再刷回 **r39** 或 **r36** 完整包。
+
+| 檔案 | 說明 |
+|---|---|
+| `lineage-20.0-20261229-UNOFFICIAL-r10-trhpltexx-permissive.zip` | r40 完整測試安裝包：Camera2-over-HAL1 轉接層（修復內建 Aperture）+ 預設啟用永久 `logcatd`；`boot.img` 與 r39 相同 |
+| `SHA256SUMS-20261229-r10` | r40 SHA256 校驗碼 |
+
+```
+2b42b6cebf045814d4b690cbbd4e9b78ea3589434baaf6fd7e7a802f4ee438c4  lineage-20.0-20261229-UNOFFICIAL-r10-trhpltexx-permissive.zip
+```
+
 ## 來源與致謝
 - 裝置樹、核心、vendor blob：**ananjaser1211 / universal5433** 組織的 **lineage-18.1** 分支（device trelte-common、trhpltexx、kernel universal5433、proprietary vendor、hardware samsung_slsi）。
 - 系統：**官方 LineageOS lineage-20.0**，由本專案自行升級移植。

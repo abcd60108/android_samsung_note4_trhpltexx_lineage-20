@@ -1,0 +1,179 @@
+diff --git a/camera/Camera.cpp b/camera/Camera.cpp
+index 2244682..3ee8627 100644
+--- a/camera/Camera.cpp
++++ b/camera/Camera.cpp
+@@ -78,6 +78,63 @@ sp<Camera> Camera::connect(int cameraId, const String16& clientPackageName,
+             clientPid, targetSdkVersion, overrideToPortrait, forceSlowJpegMode);
+ }
+ 
++status_t Camera::connectLegacy(int cameraId, int halVersion,
++        const String16& clientPackageName,
++        int clientUid, int clientPid,
++        sp<Camera>& camera)
++{
++    ALOGV("%s: connect legacy camera device", __FUNCTION__);
++    sp<Camera> c = new Camera(cameraId);
++    sp<::android::hardware::ICameraClient> cl = c;
++    status_t status = NO_ERROR;
++    const sp<::android::hardware::ICameraService>& cs = CameraBaseT::getCameraService();
++
++    binder::Status ret;
++    if (cs != nullptr) {
++        ret = cs.get()->connectLegacy(cl, cameraId, halVersion, clientPackageName,
++                clientUid, clientPid, /*out*/&(c->mCamera));
++    }
++    if (ret.isOk() && c->mCamera != nullptr) {
++        IInterface::asBinder(c->mCamera)->linkToDeath(c);
++        c->mStatus = NO_ERROR;
++        camera = c;
++    } else {
++        switch(ret.serviceSpecificErrorCode()) {
++            case hardware::ICameraService::ERROR_DISCONNECTED:
++                status = -ENODEV;
++                break;
++            case hardware::ICameraService::ERROR_CAMERA_IN_USE:
++                status = -EBUSY;
++                break;
++            case hardware::ICameraService::ERROR_INVALID_OPERATION:
++                status = -EINVAL;
++                break;
++            case hardware::ICameraService::ERROR_MAX_CAMERAS_IN_USE:
++                status = -EUSERS;
++                break;
++            case hardware::ICameraService::ERROR_ILLEGAL_ARGUMENT:
++                status = BAD_VALUE;
++                break;
++            case hardware::ICameraService::ERROR_DEPRECATED_HAL:
++                status = -EOPNOTSUPP;
++                break;
++            case hardware::ICameraService::ERROR_DISABLED:
++                status = -EACCES;
++                break;
++            case hardware::ICameraService::ERROR_PERMISSION_DENIED:
++                status = PERMISSION_DENIED;
++                break;
++            default:
++                status = -EINVAL;
++                ALOGW("An error occurred while connecting to camera %d: %s", cameraId,
++                        (cs == nullptr) ? "Service not available" : ret.toString8().string());
++                break;
++        }
++        c.clear();
++    }
++    return status;
++}
++
+ status_t Camera::reconnect()
+ {
+     ALOGV("reconnect");
+diff --git a/camera/aidl/android/hardware/ICameraService.aidl b/camera/aidl/android/hardware/ICameraService.aidl
+index 9f32595..c120c2c 100644
+--- a/camera/aidl/android/hardware/ICameraService.aidl
++++ b/camera/aidl/android/hardware/ICameraService.aidl
+@@ -99,6 +99,7 @@ interface ICameraService
+             int targetSdkVersion,
+             boolean overrideToPortrait);
+ 
++
+     /**
+      * Add listener for changes to camera device and flashlight state.
+      *
+@@ -223,4 +224,18 @@ interface ICameraService
+     const int DEVICE_STATE_FOLDED = 4;
+     const int DEVICE_STATE_LAST_FRAMEWORK_BIT = 0x80000000; // 1 << 31;
+ 
++
++    /**
++     * halVersion constant for connectLegacy
++     */
++    const int CAMERA_HAL_API_VERSION_UNSPECIFIED = -1;
++
++    /**
++     * Open a camera device in legacy mode, if supported by the camera module HAL.
++     */
++    ICamera connectLegacy(ICameraClient client,
++            int cameraId,
++            int halVersion,
++            String opPackageName,
++            int clientUid, int clientPid);
+ }
+diff --git a/camera/include/camera/Camera.h b/camera/include/camera/Camera.h
+index 21b57af..fc0bd96 100644
+--- a/camera/include/camera/Camera.h
++++ b/camera/include/camera/Camera.h
+@@ -84,6 +84,10 @@ public:
+                                 int clientUid, int clientPid, int targetSdkVersion,
+                                 bool overrideToPortrait, bool forceSlowJpegMode);
+ 
++    static  status_t  connectLegacy(int cameraId, int halVersion,
++                                     const String16& clientPackageName,
++                                     int clientUid, int clientPid, sp<Camera>& camera);
++
+             virtual     ~Camera();
+ 
+             status_t    reconnect();
+diff --git a/services/camera/libcameraservice/CameraService.cpp b/services/camera/libcameraservice/CameraService.cpp
+index 686d49e..146efaa 100644
+--- a/services/camera/libcameraservice/CameraService.cpp
++++ b/services/camera/libcameraservice/CameraService.cpp
+@@ -1638,6 +1638,43 @@ Status CameraService::connect(
+     return ret;
+ }
+ 
++Status CameraService::connectLegacy(
++        const sp<ICameraClient>& cameraClient,
++        int api1CameraId, int halVersion,
++        const String16& clientPackageName,
++        int clientUid, int clientPid,
++        /*out*/
++        sp<ICamera>* device) {
++
++    ATRACE_CALL();
++    String8 id = cameraIdIntToStr(api1CameraId);
++
++    if (halVersion != CAMERA_HAL_API_VERSION_UNSPECIFIED &&
++            halVersion != CAMERA_DEVICE_API_VERSION_1_0) {
++        ALOGE("%s: Invalid camera HAL version %x requested for camera %s",
++                __FUNCTION__, halVersion, id.string());
++        return STATUS_ERROR_FMT(ERROR_ILLEGAL_ARGUMENT,
++                "Camera device \"%s\" cannot be opened as HAL version %d",
++                id.string(), halVersion);
++    }
++
++    Status ret = Status::ok();
++    sp<Client> client = nullptr;
++    ret = connectHelper<ICameraClient,Client>(cameraClient, id, api1CameraId,
++            clientPackageName, /*systemNativeClient*/ false, {}, clientUid, clientPid, API_1,
++            /*shimUpdateOnly*/ false, /*oomScoreOffset*/ 0, __ANDROID_API_FUTURE__,
++            /*overrideToPortrait*/ false, /*forceSlowJpegMode*/ false, /*out*/client);
++
++    if (!ret.isOk()) {
++        logRejected(id, CameraThreadState::getCallingPid(), String8(clientPackageName),
++                ret.toString8());
++        return ret;
++    }
++
++    *device = client;
++    return ret;
++}
++
+ bool CameraService::shouldSkipStatusUpdates(SystemCameraKind systemCameraKind,
+         bool isVendorListener, int clientPid, int clientUid) {
+     // If the client is not a vendor client, don't add listener if
+diff --git a/services/camera/libcameraservice/CameraService.h b/services/camera/libcameraservice/CameraService.h
+index 967e427..cf782d3 100644
+--- a/services/camera/libcameraservice/CameraService.h
++++ b/services/camera/libcameraservice/CameraService.h
+@@ -146,6 +146,12 @@ public:
+             /*out*/
+             sp<hardware::ICamera>* device) override;
+ 
++    virtual binder::Status     connectLegacy(const sp<hardware::ICameraClient>& cameraClient,
++            int32_t cameraId, int32_t halVersion, const String16& clientPackageName,
++            int32_t clientUid, int clientPid,
++            /*out*/
++            sp<hardware::ICamera>* device) override;
++
+     virtual binder::Status     connectDevice(
+             const sp<hardware::camera2::ICameraDeviceCallbacks>& cameraCb, const String16& cameraId,
+             const String16& clientPackageName, const std::optional<String16>& clientFeatureId,

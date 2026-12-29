@@ -1,0 +1,49 @@
+diff --git a/system.prop b/system.prop
+index 4ef5307..b4d7fe8 100755
+--- a/system.prop
++++ b/system.prop
+@@ -25,7 +25,6 @@ debug.hwc.winupdate=1
+ # Radio
+ telephony.lteOnCdmaDevice=0
+ persist.radio.sib16_support=0
+-ro.ril.telephony.mqanelements=6
+ ro.use_data_netmgrd=false
+ persist.data.netmgrd.qos.enable=false
+ ro.ril.hsxpa=1
+@@ -45,8 +44,35 @@ debug.stagefright.omx_default_rank=0
+ drm.service.enabled=true
+ 
+ # Disable oem unlock
+-ro.oem_unlock_supported=false
++ro.oem_unlock_supported=0
+ 
+ # LMKD
+ ro.lmk.use_psi=false
+ 
++
++# --- LOS20 n910u port optimizations (low risk; revert = delete this block) ---
++# lmkd: kernel still has the in-kernel lowmemorykiller (lmkd drives its minfree);
++# these only matter if lmkd falls back to userspace kills (no PSI on 3.10)
++ro.lmk.use_minfree_levels=true
++ro.lmk.kill_heaviest_task=true
++# dex2oat: use 4 of 8 cores so the phone stays responsive while optimizing
++dalvik.vm.dex2oat-threads=4
++dalvik.vm.boot-dex2oat-threads=4
++# reduced logging: smaller logd ring buffers (userdebug default is bigger)
++ro.logd.size=262144
++# --- end LOS20 n910u port optimizations ---
++
++# LOS20 n910u bring-up diagnostics (userdebug): persist logcat to /data/misc/logd
++# so boot failures can be read from TWRP. Remove for a final release.
++persist.logd.logpersistd=logcatd
++persist.logd.logpersistd.buffer=all
++persist.logd.logpersistd.size=16
++
++# sensorhubs.universal5433.so (blob) logs "HrmLedSensor: count is small" ~30k
++# lines/s at boot, flooding logd and rotating every other log away.
++# Only let fatal messages through for that tag.
++log.tag.Sensors=F
++
++# N910U r4 TEST BUILD ONLY: adb on by default (remove for final release,
++# together with logpersist above and WITH_ADB_INSECURE in lineage_trhpltexx.mk)
++persist.sys.usb.config=mtp,adb
