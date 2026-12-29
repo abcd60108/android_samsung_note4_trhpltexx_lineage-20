@@ -265,3 +265,7 @@ rhythm up to 18.050/18.055 s, 0.049 s before the persisted log ended, so the ker
 
 - hardware/interfaces/test-only-r35/ — r35 TEST ONLY: switch the audio HAL service from /dev/vndbinder to /dev/binder so the Bluetooth audio AIDL provider is visible to the system Bluetooth stack.
 - device/samsung/trhpltexx/test-only-r35/ — r35 TEST ONLY: restore the modem boot daemon (cpboot-daemon), starting it after sys.boot_completed=1 to avoid the early-boot modem freeze risk seen in r2–r4. SIM has not been tested yet. Requires flashing the full r35 ZIP; boot is identical to r34.
+
+## r36 TEST ONLY
+
+- `frameworks/av/test-only-r36/0001-libcameraservice-restore-Camera-HAL1-device-1.0-supp.patch` — r36 TEST ONLY: restore Camera HAL1 (HIDL `android.hardware.camera.device@1.0`) support in `libcameraservice.so` (`HidlDeviceInfo1`, `api1/CameraClient`, `device1/CameraHardwareInterface`, `CameraHardwareInterfaceFlashControl`, and `CameraService::makeClient` routing for `CAMERA_DEVICE_API_VERSION_1_0`), without altering `ICameraService.aidl`. Rebuilt only `libcameraservice.so` and swapped it into the r35 system image (full ZIP required; `boot.img` is identical to r34/r35).
