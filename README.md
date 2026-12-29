@@ -1,7 +1,7 @@
 # Samsung Galaxy Note 4 SM-N910U (trhpltexx) – 非官方 LineageOS 20 (Android 13)
 
 > 🎉 **實機已成功開機進入 LineageOS 20 系統！**
-> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新已發布測試版：**`v20.0-20261229-trhpltexx-r37`**（新 r37，尚未實機測試）；可正常開機的版本為 **`v20.0-20261229-trhpltexx-r36`**；舊 r37／舊 r38（已刪除）的 GitHub 發布已應使用者要求移除），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
+> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新已發布測試版：**`v20.0-20261229-trhpltexx-r37`**（新 r37，實機可開機，但相機列表為 0）；r38 已在本機做好，尚未上傳；可正常開機的版本為 **`v20.0-20261229-trhpltexx-r36`**；舊 r37／舊 r38（已刪除）的 GitHub 發布已應使用者要求移除），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
 
 > 🛑 **只適用 SM-N910U。請勿刷在 N910C（或其他 N910 機型）上，會把通訊弄壞。**
 > 安裝程式會檢查兩件事：
@@ -82,6 +82,19 @@ f8cce84be5cdc539d401dab07d1f41d8b1bc1b1f54b3b5ed050dd2d36f164796  lineage-20.0-2
 b3de7f01bf0d464702929ba58fa4b6d79cc761bec7c2dace5b4e35c06f94598d  lineage-20.0-20261229-UNOFFICIAL-r7-trhpltexx-permissive.zip
 ```
 
+
+### r38 測試包（本機已完成，尚未上傳）
+以新 r37 為基礎，只更新 /system/lib/libcameraservice.so。核心不動，boot.img 與新 r37（核心 #55，R39PDCAM）完全相同。**必須刷完整 ZIP**。預定標籤 v20.0-20261229-trhpltexx-r38。若卡住或重開，請先在 TWRP 擷取日誌，再刷回 **r36** 完整包。
+
+| 檔案 | 說明 |
+|---|---|
+| lineage-20.0-20261229-UNOFFICIAL-r8-trhpltexx-permissive.zip | r38 完整測試安裝包：新 r37 系統映像 + 放寬 HAL1 device@1.0 查找；boot 與新 r37 相同 |
+| SHA256SUMS-20261229-r8 | r38 SHA256 校驗碼 |
+
+```
+81a1469e87bbdef69d71c183f64226a1cd1198cda508354e401b6af75b8e91e3  lineage-20.0-20261229-UNOFFICIAL-r8-trhpltexx-permissive.zip
+```
+
 ## 來源與致謝
 - 裝置樹、核心、vendor blob：**ananjaser1211 / universal5433** 組織的 **lineage-18.1** 分支（device trelte-common、trhpltexx、kernel universal5433、proprietary vendor、hardware samsung_slsi）。
 - 系統：**官方 LineageOS lineage-20.0**，由本專案自行升級移植。
@@ -108,8 +121,14 @@ b3de7f01bf0d464702929ba58fa4b6d79cc761bec7c2dace5b4e35c06f94598d  lineage-20.0-2
 - **舊 r37／舊 r38（已刪除）：** GitHub 發布已刪除，以下保留實機紀錄作為依據。
   - **舊 r37 實機結果：** 補上 `media graphics` 群組後成功開啟 `/dev/video109`，但於 `mux_set_parent (mout_sclk_isp_spi0_user)` 逾時觸發 `WDTRESET`。
   - **舊 r38 實機結果：** 單獨為 `gate_top_cam1` 補 `CLK_IGNORE_UNUSED` 後，順利通過時脈切換、SPI 讀取 FROM 校正資料（`H16LSHA00SM`）與載入兩支韌體，並讀出 `Companion version: 0x00b0`，但於下一步寫入協同晶片 I2C（`i2c@14130000`）時再度觸發 `WDTRESET`，確認不能逐顆補時脈。
-- **r37（新，已發布，方向 1，待實機驗收）：**
+- **r37（新，已發布，方向 1，實機結果）：**
+  - **實機結果：** 可開機進入系統（RST_STAT=0x20000000 [SWRESET]，不是看門狗重開）。開機末期 R39PDCAM 關閉 pd-isp／pd-cam0／pd-cam1 成功。相機 app 一打開就顯示「未在設備上找到相機。無法啟動應用程式。」dumpsys media.camera 為 Number of camera devices: 0，但 provider legacy/0 的靜態資料仍列出 2 台 HAL1 裝置（後鏡頭有閃光燈、前鏡頭）。原因是 r36 補回 HAL1 後，CameraProviderManager::findDeviceInfoLocked 仍只接受 HIDL {3, 2} 以上，device@1.0 查不到，於是 getCameraCount／getResourceCost 失敗（r36 日誌有 Failed to query device resource cost: No such file or directory (-2)）。這與這次電源域修改無關；r36 也是 0 台，當時被 provider 反覆崩潰蓋住。沒有 fimc_is_comp_video_open，也沒有 R39PDCAM power_on，因為應用程式根本沒走到開相機。
+  - **PM DOMAIN: pd-cam1 can't add device exynos-fimc-is-companion 是無害的重複加入：** 第一次 probe 已把 fimc_is_companion.18 註冊進 pd-cam1，隨後因 fimc_is_dev 尚未 probe 而 defer，並把裝置改名為 exynos-fimc-is-companion。defer 不會從電源域移除裝置，重新 bind 時再加入一次，已存在所以回報 can't add。r36 也有同一行。pd-cam0 有兩顆 sensor，pd-cam1 有 141a0000.spi 與 companion，pd-isp 有 14180000.fimc_is。
+- **r37（新，方向 1 原規劃，保留）：**
   - **僅放行相機三個電源域走原廠 Runtime PM（`R39PDCAM`，核心 `#55`）：** 從核心 `#53`（不含 `R38CAM1`）重新出發，在 `arch/arm/mach-exynos/pm_domains.c` 放行 `pd-cam1`、`pd-cam0`、`pd-isp` 走原廠斷電／上電流程（開機末期只關這三個域，其餘維持 `R29PD` 常開），讓相機開啟時完整執行原廠 `on_pre`/`on_post`（18 條 gateclks、CMU 還原、ISP/INT 通知、`SYSREG_CAM1` NoC timeout／動態時脈門控、BTS）。日誌標記 `R39PDCAM` 保留建置時的名稱。若方向 1 失敗，下一次測試（r38）改用方向 2（不斷電補跑相機初始化），再失敗則測試方向 3（撤除 `R29PD`/`DIAG-F`）。
+- **r38（本機已完成，尚未上傳）：**
+  - 只改 frameworks/av 的 libcameraservice：findDeviceInfoLocked 的 HIDL 最低版本由 {3, 2} 改為 {1, 0}，讓已列舉的 HAL1 device@1.0 能被計數、查 resource cost、查 camera info，以及走 API1 開啟與手電筒路徑。camera3 的 HIDL／AIDL open 若遇到 HAL1，改回 INVALID_OPERATION，避免把 HAL1 物件轉成 camera3 物件。HAL1 的 getCameraCharacteristics 本來就回 INVALID_OPERATION，不會 abort。
+  - 系統映像只替換 /system/lib/libcameraservice.so；boot.img 與新 r37 相同。鏡頭列出來之後，相機才會真正打開硬體，那時才會第一次測到 R39PDCAM 的上電流程。LineageOS 相機（Aperture）走 CameraX／API2，HAL1 沒有 camera3 metadata，API2 開啟會得到 ERROR_DEPRECATED_HAL；API1 路徑才是這次要驗證的。
 - **後續收尾項目：** 喚回大核 `cpu4–7`（根治早期 `0x1406` 外部中止，目前先以 4 顆小核穩定開機）、MFC 硬體視訊解碼、補齊 SELinux 規則並切回 Enforcing、移除 `TEST ONLY` 診斷補丁。
 
 ## 優化（只保留低風險項目，沒有超頻或降壓）

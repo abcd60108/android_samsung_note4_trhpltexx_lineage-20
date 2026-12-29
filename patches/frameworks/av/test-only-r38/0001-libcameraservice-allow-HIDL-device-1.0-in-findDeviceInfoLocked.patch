@@ -1,0 +1,93 @@
+From: N910U LOS20 Port <n910u-port@local>
+Subject: [PATCH] libcameraservice: allow HIDL device@1.0 in findDeviceInfoLocked (TEST ONLY r38)
+
+TEST ONLY r38. On top of the r36 HAL1 restore, lower the HIDL minimum
+version in CameraProviderManager::findDeviceInfoLocked from {3, 2} to
+{1, 0} so enumerated device@1.0 cameras are visible to getCameraCount,
+getResourceCost, getCameraInfo and the HAL1 open/torch paths.
+Guard camera3 HIDL/AIDL open paths so a HAL1 device is rejected with
+INVALID_OPERATION instead of being cast to a camera3 DeviceInfo.
+
+diff --git a/services/camera/libcameraservice/common/CameraProviderManager.cpp b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+index 4a76d8f..c6c05cf 100644
+--- a/services/camera/libcameraservice/common/CameraProviderManager.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+@@ -619,11 +619,16 @@ status_t CameraProviderManager::openAidlSession(const std::string &id,
+     auto deviceInfo = findDeviceInfoLocked(id);
+     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
+ 
+-    auto *aidlDeviceInfo3 = static_cast<AidlProviderInfo::AidlDeviceInfo3*>(deviceInfo);
+     sp<ProviderInfo> parentProvider = deviceInfo->mParentProvider.promote();
+     if (parentProvider == nullptr) {
+         return DEAD_OBJECT;
+     }
++    if (parentProvider->getIPCTransport() != IPCTransport::AIDL) {
++        ALOGE("%s: camera device %s is not an AIDL camera3 device",
++                __FUNCTION__, id.c_str());
++        return INVALID_OPERATION;
++    }
++    auto *aidlDeviceInfo3 = static_cast<AidlProviderInfo::AidlDeviceInfo3*>(deviceInfo);
+     auto provider =
+             static_cast<AidlProviderInfo *>(parentProvider.get())->startProviderInterface();
+     if (provider == nullptr) {
+@@ -661,11 +666,16 @@ status_t CameraProviderManager::openAidlInjectionSession(const std::string &id,
+     auto deviceInfo = findDeviceInfoLocked(id);
+     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
+ 
+-    auto *aidlDeviceInfo3 = static_cast<AidlProviderInfo::AidlDeviceInfo3*>(deviceInfo);
+     sp<ProviderInfo> parentProvider = deviceInfo->mParentProvider.promote();
+     if (parentProvider == nullptr) {
+         return DEAD_OBJECT;
+     }
++    if (parentProvider->getIPCTransport() != IPCTransport::AIDL) {
++        ALOGE("%s: camera device %s is not an AIDL camera3 device",
++                __FUNCTION__, id.c_str());
++        return INVALID_OPERATION;
++    }
++    auto *aidlDeviceInfo3 = static_cast<AidlProviderInfo::AidlDeviceInfo3*>(deviceInfo);
+     auto provider =
+             static_cast<AidlProviderInfo *>(parentProvider.get())->startProviderInterface();
+     if (provider == nullptr) {
+@@ -699,6 +709,13 @@ status_t CameraProviderManager::openSession(const std::string &id,
+     auto deviceInfo = findDeviceInfoLocked(id);
+     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
+ 
++    if (deviceInfo->mVersion.get_major() != 1) {
++        ALOGE("%s: camera device %s is HAL version %d.%d, not a HAL1 device",
++                __FUNCTION__, id.c_str(),
++                deviceInfo->mVersion.get_major(), deviceInfo->mVersion.get_minor());
++        return INVALID_OPERATION;
++    }
++
+     auto *deviceInfo1 = static_cast<HidlProviderInfo::HidlDeviceInfo1*>(deviceInfo);
+     sp<ProviderInfo> parentProvider = deviceInfo->mParentProvider.promote();
+     if (parentProvider == nullptr) {
+@@ -741,6 +758,15 @@ status_t CameraProviderManager::openHidlSession(const std::string &id,
+     auto deviceInfo = findDeviceInfoLocked(id);
+     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
+ 
++    // HAL1 devices are now returned by findDeviceInfoLocked. Do not cast them
++    // to HidlDeviceInfo3; camera3 open must fail cleanly.
++    if (deviceInfo->mVersion.get_major() < 3) {
++        ALOGE("%s: camera device %s is HAL version %d.%d, not a camera3 HIDL device",
++                __FUNCTION__, id.c_str(),
++                deviceInfo->mVersion.get_major(), deviceInfo->mVersion.get_minor());
++        return INVALID_OPERATION;
++    }
++
+     auto *hidlDeviceInfo3 = static_cast<HidlProviderInfo::HidlDeviceInfo3*>(deviceInfo);
+     sp<ProviderInfo> parentProvider = deviceInfo->mParentProvider.promote();
+     if (parentProvider == nullptr) {
+@@ -925,8 +951,11 @@ CameraProviderManager::ProviderInfo::DeviceInfo* CameraProviderManager::findDevi
+         using hardware::hidl_version;
+         IPCTransport transport = provider->getIPCTransport();
+         // AIDL min version starts at major: 1 minor: 1
++        // TEST ONLY r38: HIDL device@1.0 (HAL1) must be findable. The previous
++        // minimum {3, 2} made getCameraCount/getResourceCost/getCameraInfo skip
++        // enumerated HAL1 cameras, so CameraService reported 0 devices.
+         hidl_version minVersion =
+-                (transport == IPCTransport::HIDL) ? hidl_version{3, 2} : hidl_version{1, 1} ;
++                (transport == IPCTransport::HIDL) ? hidl_version{1, 0} : hidl_version{1, 1} ;
+         hidl_version maxVersion =
+                 (transport == IPCTransport::HIDL) ? hidl_version{3, 7} : hidl_version{1000, 0};
+ 
