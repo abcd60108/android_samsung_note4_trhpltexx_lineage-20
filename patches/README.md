@@ -269,3 +269,7 @@ rhythm up to 18.050/18.055 s, 0.049 s before the persisted log ended, so the ker
 ## r36 TEST ONLY
 
 - `frameworks/av/test-only-r36/0001-libcameraservice-restore-Camera-HAL1-device-1.0-supp.patch` — r36 TEST ONLY: restore Camera HAL1 (HIDL `android.hardware.camera.device@1.0`) support in `libcameraservice.so` (`HidlDeviceInfo1`, `api1/CameraClient`, `device1/CameraHardwareInterface`, `CameraHardwareInterfaceFlashControl`, and `CameraService::makeClient` routing for `CAMERA_DEVICE_API_VERSION_1_0`), without altering `ICameraService.aidl`. Rebuilt only `libcameraservice.so` and swapped it into the r35 system image (full ZIP required; `boot.img` is identical to r34/r35).
+
+## r37 TEST ONLY
+
+- `hardware/interfaces/test-only-r37/0001-camera.provider-2.4-service-add-media-and-graphics-g.patch` — r37 TEST ONLY: add `media` and `graphics` supplementary groups to `/system/vendor/etc/init/android.hardware.camera.provider@2.4-service.rc` so `vendor.camera-provider-2-4` (running as `cameraserver`) can open `/dev/video109` (companion), `/dev/video100`–`149`, `/dev/media2`, `/dev/m2m1shot_jpeg`, `/dev/video12`, `/dev/video50`–`51` (`0660 media:media`), and `/dev/video23`–`31` (`0660 media:graphics`). Patched in-place on top of r36 (full ZIP required; `boot.img` is identical to r34/r35/r36).

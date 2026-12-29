@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: N910U LOS20 Port <n910u-port@local>
+Date: Tue, 29 Dec 2026 18:10:00 +0800
+Subject: [PATCH] camera.provider@2.4-service: add media and graphics groups for Exynos 5433 V4L2 nodes (TEST ONLY r37)
+
+On SM-N910U (Exynos 5433), kernel #53 creates /dev/video109 (fimc-is
+companion), /dev/video100..149 (FIMC-IS sensors/3AA/ISP/scalers/VDIS),
+/dev/media2, /dev/m2m1shot_jpeg, /dev/video12, and /dev/video50..51
+with ueventd mode 0660 owner media:media (and /dev/video23..31 with
+0660 media:graphics).
+
+Because vendor.camera-provider-2-4 ran as user cameraserver (UID 1047)
+with groups audio/camera/input/drmrpc only, open("/dev/video109")
+failed with EACCES before reaching fimc_is_comp_video_open(), causing
+ExynosCameraNode to return INVALID_OPERATION (-38) and
+libexynoscamera.so to SIGSEGV in ExynosCameraParameters::setOISNode().
+
+Add media and graphics to vendor.camera-provider-2-4's supplementary
+groups so the Exynos camera HAL can open its V4L2/JPEG/GSC device nodes.
+---
+ camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc b/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
+index 98d36f1..c2d5e8a 100644
+--- a/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
++++ b/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
+@@ -2,7 +2,7 @@ service vendor.camera-provider-2-4 /vendor/bin/hw/android.hardware.camera.provid
+     interface android.hardware.camera.provider@2.4::ICameraProvider legacy/0
+     class hal
+     user cameraserver
+-    group audio camera input drmrpc
++    group audio camera input drmrpc media graphics
+     ioprio rt 4
+     capabilities SYS_NICE
+     task_profiles CameraServiceCapacity MaxPerformance
+-- 
+2.47.3

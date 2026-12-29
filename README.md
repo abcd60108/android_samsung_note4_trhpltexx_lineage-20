@@ -1,7 +1,7 @@
 # Samsung Galaxy Note 4 SM-N910U (trhpltexx) – 非官方 LineageOS 20 (Android 13)
 
 > 🎉 **實機已成功開機進入 LineageOS 20 系統！**
-> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新已發布測試版：**`v20.0-20261229-trhpltexx-r35`**；本地已建立 **r36**，尚未發布及實機測試），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
+> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新已發布測試版：**`v20.0-20261229-trhpltexx-r36`**；本地已建立 **r37**，尚未發布及實機測試），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
 
 > 🛑 **只適用 SM-N910U。請勿刷在 N910C（或其他 N910 機型）上，會把通訊弄壞。**
 > 安裝程式會檢查兩件事：
@@ -56,16 +56,28 @@
 37ce2e01b1181956c96d35e8fac3e4c9095a518c6c15c472b4948ae41bb4fc1a  lineage-20.0-20261229-UNOFFICIAL-r3-trhpltexx-permissive.zip
 ```
 
-### r36 本地測試包（尚未發布）
-預定 tag：`v20.0-20261229-trhpltexx-r36`。在 r35 基礎上僅更新 `/system/lib/libcameraservice.so`，**必須刷完整 ZIP**，只刷 boot 無法套用。
+### r36 測試包（已發布：`v20.0-20261229-trhpltexx-r36`）
+在 r35 基礎上僅更新 `/system/lib/libcameraservice.so`，**必須刷完整 ZIP**，只刷 boot 無法套用。
 
 | 檔案 | 說明 |
 |---|---|
-| `lineage-20.0-20261229-UNOFFICIAL-r4-trhpltexx-permissive.zip` | r36 完整測試安裝包：於 `libcameraservice` 補回 Camera HAL1（`device@1.0`）支援以修正相機與手電筒 |
+| `lineage-20.0-20261229-UNOFFICIAL-r4-trhpltexx-permissive.zip` | r36 完整測試安裝包：於 `libcameraservice` 補回 Camera HAL1（`device@1.0`）支援 |
 | `SHA256SUMS-20261229-r4` | r36 SHA256 校驗碼 |
 
 ```
 f8cce84be5cdc539d401dab07d1f41d8b1bc1b1f54b3b5ed050dd2d36f164796  lineage-20.0-20261229-UNOFFICIAL-r4-trhpltexx-permissive.zip
+```
+
+### r37 本地測試包（尚未發布）
+預定 tag：`v20.0-20261229-trhpltexx-r37`。在 r36 基礎上僅更新 `/system/vendor/etc/init/android.hardware.camera.provider@2.4-service.rc`，**必須刷完整 ZIP**，只刷 boot 無法套用。
+
+| 檔案 | 說明 |
+|---|---|
+| `lineage-20.0-20261229-UNOFFICIAL-r5-trhpltexx-permissive.zip` | r37 完整測試安裝包：為 `vendor.camera-provider-2-4` 補上 `media` 與 `graphics` 群組，解除 `/dev/video109` 等 V4L2 裝置權限阻擋 |
+| `SHA256SUMS-20261229-r5` | r37 SHA256 校驗碼 |
+
+```
+6d397566577697cc7da109618aaf316efb64c48a9580ddfcaddf579d7443d4b3  lineage-20.0-20261229-UNOFFICIAL-r5-trhpltexx-permissive.zip
 ```
 
 ## 來源與致謝
@@ -89,8 +101,10 @@ f8cce84be5cdc539d401dab07d1f41d8b1bc1b1f54b3b5ed050dd2d36f164796  lineage-20.0-2
 - **r35（已發布，實機部分驗收）：**
   - **實機結果：** 正常開機進入系統，Wi‑Fi 連線正常，藍牙可連線至 S25 Ultra（不再像 r34 反覆 ANR）；藍牙音訊播放與 SIM／LTE 尚待實機測試。實測相機顯示「未在設備上找到相機」，手電筒顯示「正在使用相機」無法開啟（因 LineageOS 20 的 `libcameraservice` 拒絕 HAL1 `device@1.0`）。
   - **修正內容：** 音訊 HAL 改用 `/dev/binder`；`cpboot-daemon` 改於 `sys.boot_completed=1` 後啟動；保留 r34 核心 #53、Wi‑Fi 修正、13 項藍牙設定檔、MFC `-ENODEV` 繞過及 4 顆小核心。
-- **r36（本地測試包，待實機驗收）：**
-  - **相機與手電筒（Camera HAL1 補回）：** 在 `frameworks/av` 的 `libcameraservice` 補回 HIDL `android.hardware.camera.device@1.0` 支援（`HidlDeviceInfo1`、`api1/CameraClient`、`device1/CameraHardwareInterface`、`CameraHardwareInterfaceFlashControl` 與 `CameraService::makeClient`），單獨編譯 `libcameraservice.so` 並替換進 r35 系統映像檔。其餘系統與核心（r34 核心 #53）與 r35 完全一致。
+- **r36（已發布，實機部分驗收）：**
+  - **實機結果：** `libcameraservice` HAL1 補回生效，`cameraserver` 成功列舉後鏡頭（`device@1.0/legacy/0`）。但打開後鏡頭時 `exynos_v4l2_open(/dev/video109)` 失敗（`ret(-1)` → `ret(-38)`），導致 `libexynoscamera.so` 在 `setOISNode` 發生 `SIGSEGV` 並反覆重啟，前鏡頭與手電筒受連累。
+- **r37（本地測試包，待實機驗收）：**
+  - **相機 V4L2 裝置權限修正：** 查明核心 #53 已正常建立 `/dev/video109` 與所有 FIMC-IS 節點，主因為 `vendor/ueventd.rc` 將這些節點設為 `0660 media:media`（GSC 節點為 `0660 media:graphics`），但 `vendor.camera-provider-2-4` 以 `cameraserver` 執行且缺少 `media`／`graphics` 群組。現於 `android.hardware.camera.provider@2.4-service.rc` 補上 `media graphics` 群組，其餘檔案與核心 #53 與 r36 完全一致。
 - **後續收尾項目：** 喚回大核 `cpu4–7`（根治早期 `0x1406` 外部中止，目前先以 4 顆小核穩定開機）、MFC 硬體視訊解碼、補齊 SELinux 規則並切回 Enforcing、移除 `TEST ONLY` 診斷補丁。
 
 ## 優化（只保留低風險項目，沒有超頻或降壓）
@@ -122,7 +136,7 @@ f8cce84be5cdc539d401dab07d1f41d8b1bc1b1f54b3b5ed050dd2d36f164796  lineage-20.0-2
 
 ## English summary
 Unofficial LineageOS 20 (Android 13) for the Samsung Galaxy Note 4 **SM-N910U (trhpltexx)**, userdebug, ARM 32-bit.
-**Boot-tested on SM-N910U — boots into LineageOS 20 UI (`sys.boot_completed=1`, first booted on r31; r32 confirmed Wi-Fi `wlan0` + `SCHED_FIFO` + faster boot; r33 confirmed Bluetooth turns on, scans and pairs; r34 verified working Wi-Fi with IPv4, IPv6 and DNS; r35 confirmed Bluetooth connects cleanly without ANR alongside working Wi-Fi, with audio playback and SIM testing pending, and identified that LOS20's libcameraservice rejects HAL1 device@1.0; local r36 restores Camera HAL1 support in libcameraservice.so for camera and flashlight).** **N910U only — do not flash on an N910C**, which would break the modem.
+**Boot-tested on SM-N910U — boots into LineageOS 20 UI (`sys.boot_completed=1`, first booted on r31; r32 confirmed Wi-Fi `wlan0` + `SCHED_FIFO` + faster boot; r33 confirmed Bluetooth turns on, scans and pairs; r34 verified working Wi-Fi with IPv4, IPv6 and DNS; r35 confirmed Bluetooth connects cleanly without ANR alongside working Wi-Fi, with audio playback and SIM testing pending, and identified that LOS20's libcameraservice rejects HAL1 device@1.0; r36 confirmed HAL1 enumeration works but hit EACCES opening /dev/video109 because vendor.camera-provider-2-4 lacked the media/graphics groups; local r37 adds media and graphics groups to android.hardware.camera.provider@2.4-service.rc).** **N910U only — do not flash on an N910C**, which would break the modem.
 
 The installer checks the device name (`trhpltexx` or `trhplte`) and the Samsung bootloader string, which must start with `N910U`.
 It reads the bootloader string from `ro.bootloader`, `ro.boot.bootloader`, `androidboot.bootloader=` in `/proc/cmdline`, and `/efs/imei/mps_code*`.
