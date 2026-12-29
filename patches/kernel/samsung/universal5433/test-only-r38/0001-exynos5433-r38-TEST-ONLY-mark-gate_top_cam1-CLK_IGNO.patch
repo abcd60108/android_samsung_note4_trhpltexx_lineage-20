@@ -1,0 +1,50 @@
+From 36fed0ead37228bf359cf712c07a325422f9b915 Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@local>
+Date: Tue, 29 Dec 2026 19:33:29 +0800
+Subject: [PATCH] exynos5433: r38 TEST ONLY - mark gate_top_cam1
+ CLK_IGNORE_UNUSED (R38CAM1)
+
+In drivers/clk/samsung/clk-exynos5433.c, gate_top_cam1 (EXYNOS5430_ENABLE_IP_TOP
+bit 6) lacked CLK_IGNORE_UNUSED while sibling gate_top_cam0 (bit 5) and
+gate_top_isp (bit 4) both had it. Because DIAG-F and R29PD keep unused Exynos
+power domains permanently on, pd-cam1 never cycles off/on and
+exynos_pd_cam1_power_on_pre() never re-enables gateclks_cam1 after
+clk_disable_unused() gates off gate_top_cam1 at late_initcall_sync.
+
+When camera provider opens /dev/video109 at ~18 s in r37,
+exynos5430_fimc_is_companion_iclk_cfg() tries to switch mout_sclk_isp_spi0_user
+and mout_aclk_cam1_333_user while CMU_TOP blocks all BLK_CAM1 clocks, causing
+mux_set_parent (mout_sclk_isp_spi0_user) timeout (MUX_REG: 00001000,
+MUX_STAT_REG: 00114111) followed by a hard lockup and WDTRESET.
+
+Marking gate_top_cam1 CLK_IGNORE_UNUSED keeps BLK_CAM1 top gate enabled across
+clk_disable_unused() without changing any power-domain or runtime-PM policy.
+---
+ drivers/clk/samsung/clk-exynos5433.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/samsung/clk-exynos5433.c b/drivers/clk/samsung/clk-exynos5433.c
+index f94f4239c..da163d6d1 100644
+--- a/drivers/clk/samsung/clk-exynos5433.c
++++ b/drivers/clk/samsung/clk-exynos5433.c
+@@ -2463,7 +2463,8 @@ struct samsung_gate_clock exynos5433_gate_clks[] __initdata = {
+ 	CGTE(clkout, "clk_out", "fin_pll", EXYNOS_PMU_DEBUG, 0, 0, CLK_GATE_SET_TO_DISABLE),
+ 
+ 	/* TOP */
+-	CGTE(gate_top_cam1, "gate_top_cam1", NULL, EXYNOS5430_ENABLE_IP_TOP, 6, 0, 0),
++	/* N910U r38 TEST ONLY (R38CAM1): keep gate_top_cam1 enabled when pd-cam1 stays on under DIAG-F/R29PD */
++	CGTE(gate_top_cam1, "gate_top_cam1", NULL, EXYNOS5430_ENABLE_IP_TOP, 6, CLK_IGNORE_UNUSED, 0),
+ 	CGTE(gate_top_cam0, "gate_top_cam0", NULL, EXYNOS5430_ENABLE_IP_TOP, 5, CLK_IGNORE_UNUSED, 0),
+ 	CGTE(gate_top_isp, "gate_top_isp", NULL, EXYNOS5430_ENABLE_IP_TOP, 4, CLK_IGNORE_UNUSED, 0),
+ 	CGTE(gate_freq_det_aud_pll, "gate_freq_det_aud_pll", NULL, EXYNOS5430_ENABLE_IP_TOP, 16, 0, 0),
+@@ -3403,6 +3404,7 @@ void __init exynos5433_clk_init(struct device_node *np)
+ 
+ 	exynos5433_clock_init();
+ 
++	pr_info("R38CAM1: gate_top_cam1 marked CLK_IGNORE_UNUSED\n");
+ 	pr_info("Exynos5433: Clock setup completed\n");
+ }
+ CLK_OF_DECLARE(exynos5433_clk, "samsung,exynos5433-clock", exynos5433_clk_init);
+-- 
+2.47.3
+

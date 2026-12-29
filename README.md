@@ -1,7 +1,7 @@
 # Samsung Galaxy Note 4 SM-N910U (trhpltexx) – 非官方 LineageOS 20 (Android 13)
 
 > 🎉 **實機已成功開機進入 LineageOS 20 系統！**
-> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新已發布測試版：**`v20.0-20261229-trhpltexx-r36`**；本地已建立 **r37**，尚未發布及實機測試），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
+> 本移植版自 **r31**（2026-12-28）起已於 SM-N910U 實機完整開機完成（`sys.boot_completed=1`，進入設定精靈／系統畫面，全程零崩潰、零看門狗重開）。目前仍為開發測試階段（最新已發布穩定開機測試版：**`v20.0-20261229-trhpltexx-r36`**；`r37` 已發布但實機於相機上電時脈切換觸發 `WDTRESET` 重開；本地已建立 **r38**，尚未發布及實機測試），刷機仍有風險，請務必先完整備份（**一定要包含 EFS**）。
 
 > 🛑 **只適用 SM-N910U。請勿刷在 N910C（或其他 N910 機型）上，會把通訊弄壞。**
 > 安裝程式會檢查兩件事：
@@ -68,16 +68,25 @@
 f8cce84be5cdc539d401dab07d1f41d8b1bc1b1f54b3b5ed050dd2d36f164796  lineage-20.0-20261229-UNOFFICIAL-r4-trhpltexx-permissive.zip
 ```
 
-### r37 本地測試包（尚未發布）
-預定 tag：`v20.0-20261229-trhpltexx-r37`。在 r36 基礎上僅更新 `/system/vendor/etc/init/android.hardware.camera.provider@2.4-service.rc`，**必須刷完整 ZIP**，只刷 boot 無法套用。
-
-| 檔案 | 說明 |
-|---|---|
-| `lineage-20.0-20261229-UNOFFICIAL-r5-trhpltexx-permissive.zip` | r37 完整測試安裝包：為 `vendor.camera-provider-2-4` 補上 `media` 與 `graphics` 群組，解除 `/dev/video109` 等 V4L2 裝置權限阻擋 |
-| `SHA256SUMS-20261229-r5` | r37 SHA256 校驗碼 |
+### r37 測試包（已發布：`v20.0-20261229-trhpltexx-r37`，⚠️ 實機開機重開，請勿日常使用）
+在 r36 基礎上僅更新 `/system/vendor/etc/init/android.hardware.camera.provider@2.4-service.rc`，補上 `media` 與 `graphics` 群組。實機結果：第 18 秒相機服務成功打開 `/dev/video109` 後，於 `mux_set_parent (mout_sclk_isp_spi0_user)` 時脈切換逾時鎖死觸發 `WDTRESET` 重開；若已刷入請刷回 **r36** 完整包。
 
 ```
 6d397566577697cc7da109618aaf316efb64c48a9580ddfcaddf579d7443d4b3  lineage-20.0-20261229-UNOFFICIAL-r5-trhpltexx-permissive.zip
+```
+
+### r38 本地測試包（尚未發布）
+預定 tag：`v20.0-20261229-trhpltexx-r38`。在 r37 完整包基礎上僅替換核心 `#54`（`boot-r38-permissive.img`，ramdisk 與 r37 系統映像完全不變）；從 r36 升級**必須刷完整 ZIP**（從 r37 升級可刷完整 ZIP 或只刷 `boot-r38-permissive.img`）。若仍卡開機，請在 TWRP 刷回 **r36** 完整包。
+
+| 檔案 | 說明 |
+|---|---|
+| `lineage-20.0-20261229-UNOFFICIAL-r6-trhpltexx-permissive.zip` | r38 完整測試安裝包：保留 r37 相機群組權限修正，核心 `#54` 為 `gate_top_cam1` 補上 `CLK_IGNORE_UNUSED`（`R38CAM1`） |
+| `boot-r38-permissive.img` | 對應的 r38 核心 `#54` `boot` 映像（ramdisk 與 r34–r37 一致） |
+| `SHA256SUMS-20261229-r6` | r38 SHA256 校驗碼 |
+
+```
+3f4d845d1a75a9d2f43d0744929014c84a7aeab1f6087337b9d796056400bffa  boot-r38-permissive.img
+aab4c1918ca85c099f32a2871731aa46c2ecf681f98072f392bc24cd3b24a5fb  lineage-20.0-20261229-UNOFFICIAL-r6-trhpltexx-permissive.zip
 ```
 
 ## 來源與致謝
@@ -103,8 +112,10 @@ f8cce84be5cdc539d401dab07d1f41d8b1bc1b1f54b3b5ed050dd2d36f164796  lineage-20.0-2
   - **修正內容：** 音訊 HAL 改用 `/dev/binder`；`cpboot-daemon` 改於 `sys.boot_completed=1` 後啟動；保留 r34 核心 #53、Wi‑Fi 修正、13 項藍牙設定檔、MFC `-ENODEV` 繞過及 4 顆小核心。
 - **r36（已發布，實機部分驗收）：**
   - **實機結果：** `libcameraservice` HAL1 補回生效，`cameraserver` 成功列舉後鏡頭（`device@1.0/legacy/0`）。但打開後鏡頭時 `exynos_v4l2_open(/dev/video109)` 失敗（`ret(-1)` → `ret(-38)`），導致 `libexynoscamera.so` 在 `setOISNode` 發生 `SIGSEGV` 並反覆重啟，前鏡頭與手電筒受連累。
-- **r37（本地測試包，待實機驗收）：**
-  - **相機 V4L2 裝置權限修正：** 查明核心 #53 已正常建立 `/dev/video109` 與所有 FIMC-IS 節點，主因為 `vendor/ueventd.rc` 將這些節點設為 `0660 media:media`（GSC 節點為 `0660 media:graphics`），但 `vendor.camera-provider-2-4` 以 `cameraserver` 執行且缺少 `media`／`graphics` 群組。現於 `android.hardware.camera.provider@2.4-service.rc` 補上 `media graphics` 群組，其餘檔案與核心 #53 與 r36 完全一致。
+- **r37（已發布，實機重開）：**
+  - **實機結果：** `android.hardware.camera.provider@2.4-service.rc` 補上 `media graphics` 群組後，第 18.19 秒相機服務成功開啟 `/dev/video109` 並啟動協同處理晶片上電，但在 `exynos5430_fimc_is_companion_iclk_cfg()` 切換 `mout_sclk_isp_spi0_user` 時逾時（`MUX_REG: 00001000, MUX_STAT_REG: 00114111`），隨即當機並由看門狗觸發 `WDTRESET`（`RST_STAT 0x1000000`）。
+- **r38（本地測試包，待實機驗收）：**
+  - **修正 `BLK_CAM1` 上層時脈門控（`R38CAM1`，核心 `#54`）：** 查明 `drivers/clk/samsung/clk-exynos5433.c` 的 `gate_top_cam1`（`EXYNOS5430_ENABLE_IP_TOP` bit 6）缺少 `CLK_IGNORE_UNUSED`（相鄰的 `gate_top_cam0` 與 `gate_top_isp` 皆有）；因 `DIAG-F` + `R29PD` 保持 `pd-cam1` 常開，`exynos_pd_cam1_power_on_pre()` 不會重啟 `gateclks_cam1`，導致 `clk_disable_unused()` 關掉 `gate_top_cam1` 後所有 `BLK_CAM1` 時脈被切斷。現為 `gate_top_cam1` 補上 `CLK_IGNORE_UNUSED` 並重包 r38（保留 r37 系統映像與 ramdisk）。
 - **後續收尾項目：** 喚回大核 `cpu4–7`（根治早期 `0x1406` 外部中止，目前先以 4 顆小核穩定開機）、MFC 硬體視訊解碼、補齊 SELinux 規則並切回 Enforcing、移除 `TEST ONLY` 診斷補丁。
 
 ## 優化（只保留低風險項目，沒有超頻或降壓）
