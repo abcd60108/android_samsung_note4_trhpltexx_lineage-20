@@ -119,6 +119,29 @@ be0c97dafa37576dbc27a676d11f54bfea629c379f26a7b30271cf7d8dd33214  lineage-20.0-2
 2b42b6cebf045814d4b690cbbd4e9b78ea3589434baaf6fd7e7a802f4ee438c4  lineage-20.0-20261229-UNOFFICIAL-r10-trhpltexx-permissive.zip
 ```
 
+### r41 測試包（已發布： `v20.0-20261230-trhpltexx-r41`）
+以 r40 為基礎，修正下拉快速設定手電筒。r40 實機記錄顯示：按下快速設定手電筒時，相機 provider（以 `cameraserver` 身分執行，附屬群組為 audio、camera、input、drmrpc、media、graphics）已經呼叫原廠 `HAL_set_torch_mode`，但它用 `fopen(..., "w+")` 開啟 `/sys/class/camera/flash/rear_torch_flash` 失敗。該節點由 init 設為 `media:system`、權限 0664，`cameraserver` 既不是擁有者 media，也不屬於群組 system，因此沒有寫入權限。原廠 HAL 開檔失敗後回傳 `-ENOSYS`，相機服務回報「Camera "0" has no flashlight」，SystemUI 沒有接住 `IllegalArgumentException` 而當掉，畫面因此黑掉。
+
+修正：在 `/vendor/etc/init/hw/init.universal5433.rc` 的 `on post-fs-data` 中，於原本的 `chown media system` 之後加上 `chgrp media` 與 `chmod 0664`，讓屬於 media 群組的相機 provider 可以寫入該節點。沒有修改 frameworks/av：記錄證明 provider 的 `setTorchMode` 路徑本來就有被呼叫，問題在節點權限。沒有修改 SystemUI。r40 的相機、轉接層、永久 logcat 與核心 #55 都保持不變，`boot.img` 與 r40 完全相同。與 r40 相比，系統映像只有這一個 init rc 檔不同。**必須刷完整 ZIP**。尚未實機測試。若異常請先在 TWRP 擷取日誌，再刷回 **r40**、**r39** 或 **r36** 完整包。
+
+| 檔案 | 說明 |
+|---|---|
+| `lineage-20.0-20261230-UNOFFICIAL-trhpltexx-permissive.zip` | r41 完整測試安裝包：讓相機 provider 能寫入後鏡頭手電筒節點；`boot.img` 與 r40 相同 |
+| `SHA256SUMS-20261230` | r41 SHA256 校驗碼 |
+
+修補檔：`patches/device/samsung/trelte-common/test-only-r41/`
+
+```
+7764fd4738b0d0300a5bb251ba13b7727c9d3a4af332035907cab0d6344c9d71  lineage-20.0-20261230-UNOFFICIAL-trhpltexx-permissive.zip
+```
+
+### r41 test build (released: `v20.0-20261230-trhpltexx-r41`)
+Based on r40, this fixes the Quick Settings flashlight. The r40 on-device logs show that when the Quick Settings flashlight is tapped, the camera provider (running as `cameraserver`, supplementary groups audio, camera, input, drmrpc, media, graphics) does call the vendor `HAL_set_torch_mode`, but its `fopen(..., "w+")` of `/sys/class/camera/flash/rear_torch_flash` fails. Init sets that node to `media:system` with mode 0664, and `cameraserver` is neither the owner (media) nor in the group (system), so it has no write permission. The vendor HAL returns `-ENOSYS`, the camera service reports that Camera 0 has no flashlight, and SystemUI crashes on the uncaught `IllegalArgumentException`, which blacks out the screen.
+
+Fix: in `on post-fs-data` of `/vendor/etc/init/hw/init.universal5433.rc`, add `chgrp media` and `chmod 0664` after the existing `chown media system`, so the camera provider, which is in the media group, can write the node. frameworks/av was not changed: the logs prove the provider `setTorchMode` path is already used, and the problem is the node permission. SystemUI was not changed. The r40 camera, shim, persistent logcat and kernel #55 are unchanged, and `boot.img` is identical to r40. Compared with r40, only this one init rc file differs in the system image. **Flash the full ZIP.** Not yet tested on the device. If something goes wrong, capture logs in TWRP first, then flash the full **r40**, **r39** or **r36** package.
+
+Patch: `patches/device/samsung/trelte-common/test-only-r41/`
+
 ## 來源與致謝
 - 裝置樹、核心、vendor blob：**ananjaser1211 / universal5433** 組織的 **lineage-18.1** 分支（device trelte-common、trhpltexx、kernel universal5433、proprietary vendor、hardware samsung_slsi）。
 - 系統：**官方 LineageOS lineage-20.0**，由本專案自行升級移植。
