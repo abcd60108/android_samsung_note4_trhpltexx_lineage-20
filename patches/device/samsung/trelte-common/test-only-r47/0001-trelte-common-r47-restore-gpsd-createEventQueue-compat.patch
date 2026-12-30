@@ -1,0 +1,44 @@
+Apply on top of r46.
+diff --git a/shims/gpsd/gpsd.cpp b/shims/gpsd/gpsd.cpp
+--- a/shims/gpsd/gpsd.cpp
++++ b/shims/gpsd/gpsd.cpp
+@@ -23,6 +23,9 @@
+ #include <cutils/properties.h>
+ #include <log/log.h>
+ #include <utils/Looper.h>
++#include <sensor/SensorManager.h>
++#include <utils/String16.h>
++#include <utils/String8.h>
+ 
+ extern "C" {
+   ssize_t _ZN7android13SensorManager13getSensorListEPPKPKNS_6SensorE(void* thiz, void* list);
+@@ -36,6 +39,29 @@
+ extern "C" int _ZN7android13SensorManagerC1Ev() {
+     return _ZN7android13SensorManagerD1Ev();
+ }
++
++/*
++ * LOS20 (Android 13): SensorManager::createEventQueue() gained a third
++ * argument (String16 attributionTag). The 18.1-era gpsd blob still imports
++ *   android::SensorManager::createEventQueue(android::String8, int)
++ * and fails to link ("cannot locate symbol ..._ZN7android13SensorManager16
++ * createEventQueueENS_7String8Ei"), so init restarts it every 5 s.
++ * Provide the old symbol and forward to the new one with an empty tag.
++ * Same C++ ABI as the member function: hidden sp<> return slot, this,
++ * String8 passed by invisible reference, int.
++ */
++// Not extern "C": the Soong build rejects returning sp<> from a C-linkage
++// function (-Wreturn-type-c-linkage is an error there). An asm label gives
++// the same exported symbol name.
++__attribute__((visibility("default")))
++android::sp<android::SensorEventQueue>
++r18_shim_createEventQueue(android::SensorManager* thiz,
++                                                           android::String8 packageName,
++                                                           int mode) {
++    return thiz->createEventQueue(packageName, mode, android::String16(""));
++}
++__asm__(".globl _ZN7android13SensorManager16createEventQueueENS_7String8Ei\n"
++        ".set _ZN7android13SensorManager16createEventQueueENS_7String8Ei, _Z25r18_shim_createEventQueuePN7android13SensorManagerENS_7String8Ei\n");
+ 
+ /*
+  * N910U r46 TEST ONLY (R46GPS):

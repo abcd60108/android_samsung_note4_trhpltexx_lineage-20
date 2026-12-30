@@ -373,3 +373,36 @@ The root service `vendor.n910u_r46_cpu` runs `/system/vendor/etc/n910u_r46.sh` a
 開機後由 root 服務 `vendor.n910u_r46_cpu` 執行 `/system/vendor/etc/n910u_r46.sh`。同一支腳本也會在 gpsd 啟動前的 `post-fs-data` 階段以 root 執行，將 GPS 的 TWRP 標記轉換為 `vendor.n910u.r46_gps_disabled`。使用 adb 設定屬性前請先執行 `adb root`。TWRP 標記優先；要恢復時，移除標記並將對應屬性設回 1，然後重新開機。
 
 Fallback / 退回版本: r45 (`lineage-20.0-20261230-UNOFFICIAL-r8-trhpltexx-permissive.zip`).
+
+## r47 TEST ONLY / r47 TEST ONLY
+
+Based on r46 r2. The only change restores the r18 compatibility symbols that were missing from the rebuilt r46 `libshim_gpsd.so`. Kernel #59 and `boot.img` are identical to r46; big cores remain capped at 1400 MHz.
+
+以 r46 r2 為基礎，唯一變更是補回 r46 重建 `libshim_gpsd.so` 時遺漏的 r18 相容符號。核心 #59 與 `boot.img` 均與 r46 相同，大核心仍限制在 1400 MHz。
+
+- Zip: `lineage-20.0-20261231-UNOFFICIAL-r3-trhpltexx-permissive.zip` (624,270,460 bytes, sha256 `d38d1355f8710972393da1746fc6ecdc5c4286aa7b5fbb4884f73ddf8d786427`)
+- `boot-r47-permissive.img`: 7,225,360 bytes, sha256 `77e022ee77922c9618e7fcaa34c78ced2ade37f6a727405cd850e37028082694`
+- Installer guard / 安裝程式檢查檔 `install/bin/n910u_blcheck.sh`: sha256 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`
+
+- `device/samsung/trelte-common/test-only-r47/0001-trelte-common-r47-restore-gpsd-createEventQueue-compat.patch`
+
+In r46, gpsd failed to start because `_ZN7android13SensorManager16createEventQueueENS_7String8Ei` was missing. The merge restores the r18 `SensorManager::createEventQueue(String8, int)` wrapper and preserves the R46GPS Looper allocation fix and its off switches. The new library exports all four r45 symbols plus two new ones. All 353 undefined gpsd symbols resolve against the final image's libraries.
+
+r46 的 gpsd 因缺少 `_ZN7android13SensorManager16createEventQueueENS_7String8Ei` 而無法啟動。此次補回 r18 的 `SensorManager::createEventQueue(String8, int)`，並保留 R46GPS 的 Looper 記憶體配置修正及其關閉開關。新函式庫匯出 r45 的全部 4 個符號及 2 個新增符號；gpsd 的 353 個未定義符號都能在最終映像檔的函式庫中解析。
+
+### Off switches / 關閉開關
+
+Run `adb root` first. TWRP flags take precedence; remove the relevant flag and restore the property to re-enable.
+先執行 `adb root`。TWRP 標記檔優先；恢復時移除對應標記檔並將屬性設回 1。
+
+- Big cores / 大核心:
+  - adb: `adb shell setprop persist.vendor.n910u.r46_big_cores 0`
+  - TWRP: `mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r46_disable_big_cores`
+- GPS fix / GPS 修正（重新開機後生效 / reboot to apply）:
+  - adb: `adb shell setprop persist.vendor.n910u.r46_gps_fix 0`
+  - TWRP: `mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r46_disable_gps_fix`
+
+The r18 compatibility symbol is always exported, including when the R46GPS Looper fix is disabled.
+即使關閉 R46GPS 的 Looper 修正，r18 相容符號仍會匯出。
+
+Flash the full ZIP. / 請刷完整 ZIP。
