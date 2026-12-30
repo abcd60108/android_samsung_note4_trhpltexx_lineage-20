@@ -289,13 +289,27 @@ Numbering restarts at r37 because the GitHub releases and tags of 舊 r37／舊 
 
 - frameworks/av/test-only-r38/0001-libcameraservice-allow-HIDL-device-1.0-in-findDeviceInfoLocked.patch — r38 TEST ONLY: in CameraProviderManager::findDeviceInfoLocked, lower the HIDL minimum version from {3, 2} to {1, 0} so enumerated HAL1 device@1.0 cameras are found by getCameraCount, collectDeviceIdsLocked, getResourceCost, getSystemCameraKindLocked, getCameraInfo, HAL1 openSession, and the flashlight path. Camera3 HIDL open returns INVALID_OPERATION for HAL major < 3 instead of casting to HidlDeviceInfo3; AIDL open rejects a non-AIDL provider; HAL1 openSession rejects a non-HAL1 device. Built on top of the r36 HAL1 restore. Only /system/lib/libcameraservice.so is replaced in the new r37 system image; boot.img is identical to new r37 (kernel #55, R39PDCAM). New r37 field result: boots, camera power-domain power-off succeeded, camera app showed 「未在設備上找到相機」, and the device count was 0 because of the {3, 2} minimum. pd-cam1 can't add device exynos-fimc-is-companion is a harmless duplicate add after probe deferral.
 
- r44 TEST ONLY (local, not uploaded)$/ r44 TEST ONLY (local, not uploaded)
+## r44 TEST ONLY / r44 TEST ONLY
 
-Built on top of r43. Keeps r43 kernel `#56` (`boot.img` sha256 `f5221b8b86a2ea723c80fdb287b71dfb3889335b29f23e7f78983aa7c34b4f21`) unchanged. Installer guard `install/bin/n910u_blcheck.sh` sha256 remains `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`. Zip: `lineage-20.0-20261230-UNOFFICIAL-r5-trhpltexx-permissive.zip` (624,290,079 bytes, sha256 `5b3cc3235b715e9053ecdf3cf9e1cc250ce2f7e35f9daaf643c7e5bb74a452a8`).
+Built on top of r43. Kernel `#57` (commit `2d96f7a07`, marker `R44HALL`) adds the false flip-cover fix to the r43 kernel. The ramdisk, DTB and cmdline are the same as r43. `boot-r44-permissive.img`: 7,223,312 bytes, sha256 `d36e92206842b60f3b96f73672c0791f2aa8b7d3e532967567793efa3e0017fd`. Installer guard `install/bin/n910u_blcheck.sh` sha256 remains `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`. Zip: `lineage-20.0-20261230-UNOFFICIAL-r6-trhpltexx-permissive.zip` (624,288,031 bytes, sha256 `c3259e5dcd86e56c7052666aabf5f888af87d3f267d3a9a998f40e4f107e76d3`).
 
-以 r43 為基礎，完整保留 r43 核心 `#56`（`boot.img` sha256 `f5221b8b86a2ea723c80fdb287b71dfb3889335b29f23e7f78983aa7c34b4f21`）。安裝程式檢查檔 `install/bin/n910u_blcheck.sh` 的 sha256 維持 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`。刷機包：`lineage-20.0-20261230-UNOFFICIAL-r5-trhpltexx-permissive.zip`（624,290,079 位元組，sha256 `5b3cc3235b715e9053ecdf3cf9e1cc250ce2f7e35f9daaf643c7e5bb74a452a8`）。
+以 r43 為基礎。核心 `#57`（commit `2d96f7a07`，標記 `R44HALL`）在 r43 核心上加入皮套誤判修正。ramdisk、DTB 與 cmdline 均與 r43 相同。`boot-r44-permissive.img`：7,223,312 位元組，sha256 `d36e92206842b60f3b96f73672c0791f2aa8b7d3e532967567793efa3e0017fd`。安裝程式檢查檔 `install/bin/n910u_blcheck.sh` 的 sha256 維持 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`。刷機包：`lineage-20.0-20261230-UNOFFICIAL-r6-trhpltexx-permissive.zip`（624,288,031 位元組，sha256 `c3259e5dcd86e56c7052666aabf5f888af87d3f267d3a9a998f40e4f107e76d3`）。
 
-### 1. Real AOD / 真正的隨顯螢幕
+### 1. False flip-cover / 誤判皮套
+
+- `kernel/samsung/universal5433/test-only-r44/0001-exynos5433-r44-TEST-ONLY-ignore-false-hall-lid-close.patch`
+
+With no flip cover installed, the hall sensor still reported lid closed. One closed interval lasted about 35 seconds, so a short debounce would not reject it. The kernel still logs the raw GPIO, but always reports `SW_LID` open. FlipFlap therefore does not show the rectangular blue cover clock, and the lid does not request sleep.
+
+沒有安裝皮套時，霍爾感測器仍會回報 lid closed。有一次 closed 狀態維持約 35 秒，短 debounce 擋不住。核心仍記錄原始 GPIO，但一律回報 `SW_LID` 為打開。因此 FlipFlap 不會再顯示矩形藍色皮套時鐘，lid 也不會因此要求休眠。
+
+Side effect: a real closed flip cover no longer shows the cover screen.
+代價：真正的皮套闔上也不會再顯示皮套畫面。
+
+Revert: flash the r43 boot image or the r43 zip (kernel `#56`), or revert this kernel patch and rebuild.
+還原：刷入 r43 的 boot 或 r43 zip（核心 `#56`），或還原這個核心修補檔後重新編譯。
+
+### 2. Real AOD / 真正的隨顯螢幕
 
 - `device/samsung/trelte-common/test-only-r44/0002-systemui-overlay-r44-doze-display-state-supported-false.txt`
 
@@ -306,7 +320,7 @@ SystemUI vendor overlay（`/system/vendor/overlay/SystemUI__auto_generated_rro_v
 Revert: restore the r43 overlay (`doze_display_state_supported=true`), or flash r43.
 還原：恢復 r43 的 overlay（`doze_display_state_supported=true`），或刷回 r43。
 
-### 2. No touchkey vibration in AOD or while the screen is off / AOD 或螢幕未亮時觸控鍵不震動
+### 3. No touchkey vibration in AOD or while the screen is off / AOD 或螢幕未亮時觸控鍵不震動
 
 - `device/samsung/trelte-common/test-only-r44/0001-power-r44-disable-touchkeys-when-non-interactive.diff`
 - `device/samsung/trelte-common/test-only-r44/0003-power-hal-r44-binary-patch.txt`
@@ -318,7 +332,7 @@ Revert: restore the r43 overlay (`doze_display_state_supported=true`), or flash 
 Revert: restore the r43 power HAL binary, or flash r43.
 還原：恢復 r43 的 power HAL 二進位，或刷回 r43。
 
-### 3. AOD single tap to brighten + double tap to wake / AOD 點一下變亮、點兩下喚醒
+### 4. AOD single tap to brighten + double tap to wake / AOD 點一下變亮、點兩下喚醒
 
 - `frameworks/base/test-only-r44/0001-SystemUI-r44-AOD-single-tap-to-brighten-pulse.patch`
 
@@ -335,11 +349,11 @@ Rebuilt `/system/system_ext/priv-app/SystemUI/SystemUI.apk` (signed with the tre
 Revert: restore the r43 `SystemUI.apk` and `oat/arm/SystemUI.{odex,vdex}`, or flash r43.
 還原：恢復 r43 的 `SystemUI.apk` 與 `oat/arm/SystemUI.{odex,vdex}`，或刷回 r43。
 
-### 4. Screen-off touch & AOD timeout note / 螢幕全關觸控與 AOD 逾時說明
+### 5. Screen-off touch & AOD timeout note / 螢幕全關觸控與 AOD 逾時說明
 
-The STM `fts_ts` driver in kernel `#56` has no hardware low-power single-tap gesture (`FTS_SUPPORT_SIDE_GESTURE` and `FTS_SUPPORT_STRINGLIB` are undefined, `EVENTID_GESTURE` is unhandled), and InputReader disables `sec_touchscreen` when Display 0 is off. Detecting taps while the panel is off would require keeping the touchscreen powered and draining battery, so touch stays off when the panel is off. Without tap-to-reshow while off, AOD stays on continuously instead of timing out to screen-off (press Power or HOME to wake).
+The STM `fts_ts` driver in kernel `#57` has no hardware low-power single-tap gesture (`FTS_SUPPORT_SIDE_GESTURE` and `FTS_SUPPORT_STRINGLIB` are undefined, `EVENTID_GESTURE` is unhandled), and InputReader disables `sec_touchscreen` when Display 0 is off. Detecting taps while the panel is off would require keeping the touchscreen powered and draining battery, so touch stays off when the panel is off. Without tap-to-reshow while off, AOD stays on continuously instead of timing out to screen-off (press Power or HOME to wake).
 
-核心 `#56` 的 STM `fts_ts` 驅動沒有硬體低功耗單擊手勢（未啟用 `FTS_SUPPORT_SIDE_GESTURE` 與 `FTS_SUPPORT_STRINGLIB`，`EVENTID_GESTURE` 也未處理），且螢幕關閉時 InputReader 會停用 `sec_touchscreen`。若要在面板關閉時偵測點擊就得讓觸控維持供電而增加耗電，因此螢幕全關時維持關閉觸控。既然螢幕全關時不啟用點擊重顯，AOD 就不加自動熄屏逾時，維持常亮（按電源鍵或 HOME 鍵即可喚醒）。
+核心 `#57` 的 STM `fts_ts` 驅動沒有硬體低功耗單擊手勢（未啟用 `FTS_SUPPORT_SIDE_GESTURE` 與 `FTS_SUPPORT_STRINGLIB`，`EVENTID_GESTURE` 也未處理），且螢幕關閉時 InputReader 會停用 `sec_touchscreen`。若要在面板關閉時偵測點擊就得讓觸控維持供電而增加耗電，因此螢幕全關時維持關閉觸控。既然螢幕全關時不啟用點擊重顯，AOD 就不加自動熄屏逾時，維持常亮（按電源鍵或 HOME 鍵即可喚醒）。
 
 Fallback: r43, `lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip`.
 退回版本：r43（`lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip`）。
