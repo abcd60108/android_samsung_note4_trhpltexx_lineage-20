@@ -1,0 +1,261 @@
+From c6a774b4defe2f8b89d155f79f5b828f6cb45f0a Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@local>
+Date: Wed, 30 Dec 2026 15:10:21 +0800
+Subject: [PATCH] exynos5433: r43 TEST ONLY - re-enable non-DRM MFC encoder
+ (/dev/video7) with stock pd-mfc runtime-PM (R43MFC + R43PDMFC)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+In r30, s5p_mfc_open() hung inside exynos_smc(SMC_DRM_FW_LOADING).
+In r32, skipping SMC_DRM_* still froze at OnBootPhase_550 because pd-mfc
+was held always-on by R29PD, so exynos_pd_mfc_power_on_pre/post() never
+ran (gateclks_mfc, CMU restore, exynos_pd_notify_power_state for SysMMU,
+SYSREG_MFC0 NoC timeout and dynamic clock gating, and BTS setup) — the
+exact same missing PD init that R39PDCAM fixed for pd-cam1/cam0/isp.
+
+This commit:
+1. Allows pd-mfc (alongside pd-cam1/cam0/isp) to follow the stock
+   exynos_genpd_power_off()/on() path and queues late-boot power-off for
+   pd-mfc in exynos_pm_domain_idle() (R43PDMFC).
+2. Replaces the blanket R33MFC -ENODEV bypass with an encoder-only allow
+   (MFCNODE_ENCODER /dev/video7), gated by module param r43_mfc_enc=1
+   (/sys/module/s5p_mfc/parameters/r43_mfc_enc). Decoder (/dev/video6)
+   and DRM nodes (/dev/video8, /dev/video9) remain bypassed (-ENODEV) to
+   avoid decode side effects.
+3. Skips SMC_DRM_* calls, secure ION DRM FW allocation, and MFCBUF_DRM
+   base switching when drm_fw_status is 0.
+---
+ arch/arm/mach-exynos/pm_domains.c             | 35 ++++++---
+ drivers/media/platform/exynos/mfc/s5p_mfc.c   | 76 ++++++-------------
+ .../media/platform/exynos/mfc/s5p_mfc_ctrl.c  |  4 +-
+ 3 files changed, 51 insertions(+), 64 deletions(-)
+
+diff --git a/arch/arm/mach-exynos/pm_domains.c b/arch/arm/mach-exynos/pm_domains.c
+index e7ca1e16a..d7f7ef8af 100644
+--- a/arch/arm/mach-exynos/pm_domains.c
++++ b/arch/arm/mach-exynos/pm_domains.c
+@@ -163,9 +163,9 @@ static int exynos_pd_power(struct exynos_pm_domain *pd, int power_flags)
+ extern void genpd_queue_power_off_work(struct generic_pm_domain *genpd);
+ #endif
+ 
+-/* N910U r39 TEST ONLY (R39PDCAM): allow stock runtime-PM power off/on ONLY
+- * for the camera power-domain subtree (pd-cam1, pd-cam0, pd-isp). All other
+- * Exynos power domains remain R29PD always-on. */
++/* N910U r39/r43 TEST ONLY (R39PDCAM + R43PDMFC): allow stock runtime-PM power
++ * off/on ONLY for the camera power-domain subtree (pd-cam1, pd-cam0, pd-isp)
++ * and pd-mfc. All other Exynos power domains remain R29PD always-on. */
+ static bool exynos_is_cam_pd(const char *name)
+ {
+ 	return name && (!strcmp(name, "pd-cam1") ||
+@@ -173,6 +173,16 @@ static bool exynos_is_cam_pd(const char *name)
+ 			!strcmp(name, "pd-isp"));
+ }
+ 
++static bool exynos_is_mfc_pd(const char *name)
++{
++	return name && !strcmp(name, "pd-mfc");
++}
++
++static bool exynos_is_rtpm_pd(const char *name)
++{
++	return exynos_is_cam_pd(name) || exynos_is_mfc_pd(name);
++}
++
+ static int exynos_genpd_power_on(struct generic_pm_domain *genpd)
+ {
+ 	struct exynos_pm_domain *pd = container_of(genpd, struct exynos_pm_domain, genpd);
+@@ -185,6 +195,8 @@ static int exynos_genpd_power_on(struct generic_pm_domain *genpd)
+ 
+ 	if (exynos_is_cam_pd(pd->name))
+ 		pr_info("R39PDCAM: %s power_on start (bts=%d)\n", pd->name, pd->bts);
++	else if (exynos_is_mfc_pd(pd->name))
++		pr_info("R43PDMFC: %s power_on start (bts=%d)\n", pd->name, pd->bts);
+ 
+ 	/* clock enable before pd on */
+ 	if (pd->cb && pd->cb->on_pre) {
+@@ -216,6 +228,8 @@ static int exynos_genpd_power_on(struct generic_pm_domain *genpd)
+ 
+ 	if (exynos_is_cam_pd(pd->name))
+ 		pr_info("R39PDCAM: %s power_on done\n", pd->name);
++	else if (exynos_is_mfc_pd(pd->name))
++		pr_info("R43PDMFC: %s power_on done\n", pd->name);
+ 
+ 	return 0;
+ }
+@@ -234,11 +248,11 @@ static int exynos_genpd_power_off(struct generic_pm_domain *genpd)
+ 	struct exynos_pm_domain *pd = container_of(genpd, struct exynos_pm_domain, genpd);
+ 	int ret;
+ 
+-	/* N910U r29/r39 TEST ONLY (R39PDCAM): keep non-camera Exynos power domains
+-	 * ON at runtime (R29PD), while allowing pd-cam1/pd-cam0/pd-isp to follow
+-	 * the stock runtime-PM power off/on path. */
+-	if (!exynos_is_cam_pd(pd->name)) {
+-		pr_info_once("R29PD: runtime power-domain power-off disabled for non-camera domains (R39PDCAM allows pd-cam1/cam0/isp)\n");
++	/* N910U r29/r39/r43 TEST ONLY (R39PDCAM + R43PDMFC): keep other Exynos power
++	 * domains ON at runtime (R29PD), while allowing pd-cam1/pd-cam0/pd-isp and
++	 * pd-mfc to follow the stock runtime-PM power off/on path. */
++	if (!exynos_is_rtpm_pd(pd->name)) {
++		pr_info_once("R29PD: runtime power-domain power-off disabled except pd-cam1/cam0/isp and pd-mfc\n");
+ 		return -EBUSY;
+ 	}
+ 
+@@ -664,9 +678,10 @@ static __init int exynos_pm_domain_idle(void)
+ 		if (!pdev)
+ 			continue;
+ 		pd = platform_get_drvdata(pdev);
+-		if (!pd || !exynos_is_cam_pd(pd->name))
++		if (!pd || !exynos_is_rtpm_pd(pd->name))
+ 			continue;
+-		pr_info("R39PDCAM: queuing late-boot power off for %s\n", pd->name);
++		pr_info("%s: queuing late-boot power off for %s\n",
++			exynos_is_mfc_pd(pd->name) ? "R43PDMFC" : "R39PDCAM", pd->name);
+ 		genpd_queue_power_off_work(&pd->genpd);
+ 	}
+ #else
+diff --git a/drivers/media/platform/exynos/mfc/s5p_mfc.c b/drivers/media/platform/exynos/mfc/s5p_mfc.c
+index 6f4acfa88..8d54043dd 100644
+--- a/drivers/media/platform/exynos/mfc/s5p_mfc.c
++++ b/drivers/media/platform/exynos/mfc/s5p_mfc.c
+@@ -65,6 +65,13 @@
+ int debug;
+ module_param(debug, int, S_IRUGO | S_IWUSR);
+ 
++/* N910U r43 TEST ONLY: allow non-DRM MFC encoder (/dev/video7) while keeping
++ * decoder (/dev/video6) and DRM nodes (/dev/video8,/dev/video9) bypassed.
++ * Set /sys/module/s5p_mfc/parameters/r43_mfc_enc to 0 to disable at runtime. */
++static bool r43_mfc_enc = true;
++module_param(r43_mfc_enc, bool, 0644);
++MODULE_PARM_DESC(r43_mfc_enc, "Allow non-DRM MFC encoder open (/dev/video7) (default: true)");
++
+ int debug_ts;
+ module_param(debug_ts, int, S_IRUGO | S_IWUSR);
+ 
+@@ -2144,15 +2151,6 @@ static int s5p_mfc_open(struct file *file)
+ 
+ 	mfc_debug(2, "mfc driver open called\n");
+ 
+-	/* N910U r33 TEST ONLY: R29PC caught OnBootPhase_550 hard lockup inside
+-	 * s5p_mfc_open() immediately after exynos_smc(SMC_DRM_FW_LOADING) (line 2313).
+-	 * Even non-DRM instances enter SMC_DRM_* / s5p_mfc_request_sec_pgtable() /
+-	 * MFCBUF_DRM in mfc_init_hw(). Bypass s5p_mfc_open() cleanly (-ENODEV) so
+-	 * Android falls back to software codecs and boots past OnBootPhase_550.
+-	 */
+-	pr_info_once("R33MFC: s5p_mfc_open bypassed (-ENODEV) to keep boot stable while testing BT+WiFi (pid=%d comm=%s)\n",
+-		     current->pid, current->comm);
+-	return -ENODEV;
+ 
+ 	if (!dev) {
+ 		mfc_err("no mfc device to run\n");
+@@ -2170,6 +2168,14 @@ static int s5p_mfc_open(struct file *file)
+ 		ret = -ENOENT;
+ 		goto err_node_type;
+ 	}
++	if (!r43_mfc_enc || node != MFCNODE_ENCODER) {
++		pr_info_ratelimited("R43MFC: bypass node=%d (-ENODEV, r43_mfc_enc=%d, pid=%d comm=%s)\n",
++				    node, r43_mfc_enc, current->pid, current->comm);
++		ret = -ENODEV;
++		goto err_node_type;
++	}
++	pr_info("R43MFC: opening encoder node=%d (num_inst=%d pid=%d comm=%s)\n",
++		node, dev->num_inst, current->pid, current->comm);
+ 
+ 	dev->num_inst++;	/* It is guarded by mfc_mutex in vfd */
+ 
+@@ -2291,49 +2297,11 @@ static int s5p_mfc_open(struct file *file)
+ 		if (ret)
+ 			goto err_fw_load;
+ 
+-		/* Check for supporting smc */
+-		ret = exynos_smc(SMC_DCPP_SUPPORT, 0, 0, 0);
+-		if (ret) {
+-			dev->is_support_smc = 0;
+-		} else {
+-			dev->is_support_smc = 1;
+-			if (!dev->drm_fw_info.ofs) {
+-				mfc_err_ctx("DRM F/W buffer is not allocated.\n");
+-				dev->drm_fw_status = 0;
+-			} else {
+-				uint32_t nfw_base, fw_base, sectbl_base, offset;
+-				uint32_t nfw_start, fw_start;
+-				size_t fw_size, size;
+-
+-				ion_exynos_contig_heap_info(ION_EXYNOS_ID_MFC_NFW, &nfw_base, &size);
+-				ion_exynos_contig_heap_info(ION_EXYNOS_ID_MFC_FW, &fw_base, &fw_size);
+-				ion_exynos_contig_heap_info(ION_EXYNOS_ID_SECTBL, &sectbl_base, &size);
+-
+-				offset = dev->drm_fw_info.ofs - fw_base;
+-				nfw_start = nfw_base + offset;
+-				fw_start = fw_base + offset;
+-
+-				ret = exynos_smc(SMC_DRM_SECMEM_INFO, sectbl_base, fw_base, fw_size);
+-				if (ret < 0) {
+-					mfc_err("Fail to pass secure page table base address. ret = %d\n", ret);
+-					dev->drm_fw_status = 0;
+-				}
+-
+-				ret = exynos_smc(SMC_DRM_FW_LOADING, fw_start, nfw_start, dev->fw_size);
+-				if (ret) {
+-					mfc_err_ctx("MFC DRM F/W(%x) is skipped\n", ret);
+-					dev->drm_fw_status = 0;
+-				} else {
+-					dev->drm_fw_status = 1;
+-				}
+-
+-				ret = s5p_mfc_request_sec_pgtable(dev);
+-				if (ret < 0) {
+-					mfc_err("Fail to make MFC secure sysmmu page tables. ret = %d\n", ret);
+-					dev->drm_fw_status = 0;
+-				}
+-			}
+-		}
++		/* N910U r43 TEST ONLY: skip TrustZone SMC_DRM_* and sec_pgtable for non-DRM encoder */
++		dev->is_support_smc = 0;
++		dev->drm_fw_status = 0;
++		pr_info("R43MFC: normal fw loaded (%zu B), skipping SMC_DRM_* (node=%d pid=%d comm=%s)\n",
++			dev->fw_size, node, current->pid, current->comm);
+ #else
+ 		/* Load the FW */
+ 		if (!dev->fw_status) {
+@@ -2366,12 +2334,16 @@ static int s5p_mfc_open(struct file *file)
+ 		dev->preempt_ctx = MFC_NO_INSTANCE_SET;
+ 		dev->curr_ctx_drm = ctx->is_drm;
+ 
++		pr_info("R43MFC: power_on+clk_parent ok, calling s5p_mfc_init_hw\n");
+ 		/* Init the FW */
+ 		ret = s5p_mfc_init_hw(dev);
+ 		if (ret) {
++			pr_err("R43MFC: s5p_mfc_init_hw failed ret=%d\n", ret);
+ 			mfc_err_ctx("Failed to init mfc h/w\n");
+ 			goto err_hw_init;
+ 		}
++		pr_info("R43MFC: s5p_mfc_init_hw OK (node=%d pid=%d comm=%s)\n",
++			node, current->pid, current->comm);
+ 	}
+ 
+ 	mfc_info_ctx("MFC open completed [%d:%d] dev = %p, ctx = %p\n",
+diff --git a/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c b/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c
+index d57339bd4..994289b33 100644
+--- a/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c
++++ b/drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c
+@@ -100,7 +100,7 @@ int s5p_mfc_alloc_firmware(struct s5p_mfc_dev *dev)
+ 			dev->port_a, dev->port_b,
+ 			dev->fw_info.ofs,
+ 			firmware_size);
+-#ifdef CONFIG_EXYNOS_CONTENT_PATH_PROTECTION
++#if defined(CONFIG_EXYNOS_CONTENT_PATH_PROTECTION) && 0 /* N910U r43: skip DRM fw alloc */
+ 	alloc_ctx = dev->alloc_ctx_drm_fw;
+ #ifndef CONFIG_MFC_TRELTE
+ 	dev->drm_fw_info.alloc = s5p_mfc_mem_alloc_priv(alloc_ctx,
+@@ -478,7 +478,7 @@ int mfc_init_hw(struct s5p_mfc_dev *dev, enum mfc_buf_usage_type buf_type)
+ 			s5p_mfc_clock_off(dev);
+ 			dev->curr_ctx_drm = curr_ctx_backup;
+ 			s5p_mfc_clock_on_with_base(dev, MFCBUF_NORMAL);
+-		} else if (buf_type == MFCBUF_NORMAL) {
++		} else if (buf_type == MFCBUF_NORMAL && dev->drm_fw_status) {
+ 			s5p_mfc_clock_off(dev);
+ 			dev->curr_ctx_drm = 1;
+ 			s5p_mfc_clock_on_with_base(dev, MFCBUF_DRM);
+-- 
+2.47.3
+

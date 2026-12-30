@@ -1,0 +1,75 @@
+From f3904bb19d7b167df9af7f46db140d4bf587dd47 Mon Sep 17 00:00:00 2001
+From: note4-port <note4-port@localhost>
+Date: Wed, 30 Dec 2026 15:12:35 +0800
+Subject: [PATCH] Aperture: r43 TEST ONLY - match previewResolutionSelector to
+ photo aspect ratio and video quality
+
+CameraActivity.bindCameraUseCases() configured imageCaptureResolutionSelector
+with photoAspectRatio (4:3 / 16:9) and videoCaptureQualitySelector with
+videoQuality, but left cameraController.previewResolutionSelector unset.
+CameraX Preview therefore defaulted to 4:3 (1440x1080), and PreviewView's
+fitCenter ViewPort (ViewPort.FIT) intersected ImageCapture/VideoCapture with
+the 4:3 Preview rect, cropping 16:9 photos (5312x2988 -> 3984x2988) and
+16:9 videos (1920x1080 -> 1440x1080).
+
+Set previewResolutionSelector with AspectRatioStrategy(..., FALLBACK_RULE_AUTO)
+matching photoAspectRatio in PHOTO mode and 16:9 (4:3 for SD) in VIDEO mode,
+and reset it to null in QR mode.
+
+Change-Id: Ic9e5da6828ab688db824cb317f5ed876c82675f9
+---
+ .../org/lineageos/aperture/CameraActivity.kt  | 25 +++++++++++++++----
+ 1 file changed, 20 insertions(+), 5 deletions(-)
+
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+index 32e701c..23ace3d 100644
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -1537,17 +1537,20 @@ open class CameraActivity : AppCompatActivity() {
+         // Initialize the use case we want and set its properties
+         val cameraUseCases = when (cameraMode) {
+             CameraMode.QR -> {
++                cameraController.previewResolutionSelector = null
+                 cameraController.setImageAnalysisAnalyzer(cameraExecutor, imageAnalyzer)
+                 CameraController.IMAGE_ANALYSIS
+             }
+ 
+             CameraMode.PHOTO -> {
++                val photoAspectRatioStrategy = AspectRatioStrategy(
++                    photoAspectRatio, AspectRatioStrategy.FALLBACK_RULE_AUTO
++                )
++                cameraController.previewResolutionSelector = ResolutionSelector.Builder()
++                    .setAspectRatioStrategy(photoAspectRatioStrategy)
++                    .build()
+                 cameraController.imageCaptureResolutionSelector = ResolutionSelector.Builder()
+-                    .setAspectRatioStrategy(
+-                        AspectRatioStrategy(
+-                            photoAspectRatio, AspectRatioStrategy.FALLBACK_RULE_AUTO
+-                        )
+-                    )
++                    .setAspectRatioStrategy(photoAspectRatioStrategy)
+                     .setAllowedResolutionMode(
+                         if (cameraManager.enableHighResolution) {
+                             ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE
+@@ -1564,6 +1567,18 @@ open class CameraActivity : AppCompatActivity() {
+                 if (!supportedVideoQualities.contains(videoQuality)) {
+                     videoQuality = supportedVideoQualities.first()
+                 }
++                cameraController.previewResolutionSelector = ResolutionSelector.Builder()
++                    .setAspectRatioStrategy(
++                        AspectRatioStrategy(
++                            if (videoQuality == Quality.SD) {
++                                AspectRatio.RATIO_4_3
++                            } else {
++                                AspectRatio.RATIO_16_9
++                            },
++                            AspectRatioStrategy.FALLBACK_RULE_AUTO
++                        )
++                    )
++                    .build()
+                 cameraController.videoCaptureQualitySelector =
+                     QualitySelector.from(videoQuality)
+ 
+-- 
+2.47.3
+

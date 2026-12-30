@@ -166,6 +166,57 @@ In `on post-fs-data`, r42 removes the invalid `chgrp` and uses `chown media medi
 
 Patches: `patches/device/samsung/trelte-common/test-only-r42/`. If the r41 rc change is already applied, use `0001-trelte-common-r42-fix-torch-permissions-from-r41.patch`; for r40 or any other source tree without the r41 rc change, use `0001-alt-trelte-common-r42-fix-torch-permissions-from-r40-source.patch` instead. Use only one of the two.
 
+### r43 測試包（已發布：`v20.0-20261230-trhpltexx-r43`）
+以 r42 為基礎，包含兩項可獨立隔離或回退的穩定性優先改動（**不啟用大核 `cpu4–7`**，`R30CPU` 維持不變；安裝器型號防護 `n910u_blcheck.sh` 維持不變）。**必須刷完整 ZIP**（同時更新 `boot.img` 與 `system` 映像）。尚未實機測試。若開機異常或重開，請先在 TWRP 擷取日誌，再刷回 **r42** 完整包。
+
+#### 改動一（核心 `#56`）：重新啟用 MFC 硬體 H.264 編碼器（`/dev/video7` / `OMX.Exynos.AVC.Encoder`）
+- **根因**：r30 開機卡死於 `s5p_mfc_open()` 內的 `exynos_smc(SMC_DRM_FW_LOADING)`；r32 跳過 `SMC_DRM_*` 後仍在 `OnBootPhase_550` 卡死，因為 `R29PD` 讓 `pd-mfc` 永遠保持通電而未走原廠 runtime-PM 斷電／復電流程，導致 `exynos_pd_mfc_power_on_pre/post()`（`gateclks_mfc`、CMU 時脈還原、`exynos_pd_notify_power_state` 通知 SysMMU `15200000`/`15210000`、`SYSREG_MFC0` NoC timeout 與動態時脈閘控、BTS 初始化）從未執行——與 r39 `R39PDCAM` 修復相機電源域是完全相同的根因。
+- **修正**：
+  1. `arch/arm/mach-exynos/pm_domains.c`（`R43PDMFC`）：比照 `pd-cam1`/`pd-cam0`/`pd-isp`，僅額外放行 `pd-mfc` 走原廠 `exynos_genpd_power_off()`/`on()` 與開機後段 `exynos_pm_domain_idle()` 斷電流程；其餘電源域維持 `R29PD` 常開。
+  2. `drivers/media/platform/exynos/mfc/s5p_mfc.c`（`R43MFC`）：移除 r33 全面 `-ENODEV` 旁路，改為僅放行非 DRM 編碼器節點 `MFCNODE_ENCODER`（`/dev/video7`），並加上執行期開關 `r43_mfc_enc`（預設 `1`，`/sys/module/s5p_mfc/parameters/r43_mfc_enc`）；解碼器（`/dev/video6`）與 DRM 節點（`/dev/video8`、`/dev/video9`）維持 `-ENODEV` 旁路，避免任何解碼副作用。跳過 `SMC_DRM_*` 與 `s5p_mfc_request_sec_pgtable()`。
+  3. `drivers/media/platform/exynos/mfc/s5p_mfc_ctrl.c`：跳過安全區 DRM 韌體 ION 配置，並在 `drm_fw_status == 0` 時不切換 `MFCBUF_DRM`。
+- **隔離／回退方式**：
+  - 執行期免重刷停用：`adb shell su -c "echo 0 > /sys/module/s5p_mfc/parameters/r43_mfc_enc"`（編碼器即時退回 `-ENODEV` 與軟體 H.264）。
+  - 僅保留拍照修正、回退核心：於 TWRP 刷回 r42 的 `boot.img`（核心 `#55`），或直接還原 `patches/kernel/samsung/universal5433/test-only-r43/` 單一提交。
+
+#### 改動二（使用者空間 `Aperture.apk`）：修正拍照與錄影預覽／輸出比例跟隨 16:9／4:3 設定
+- **根因**：`Aperture` 的 `CameraActivity.bindCameraUseCases()` 只設定 `imageCaptureResolutionSelector`（4:3 或 16:9），未設定 `cameraController.previewResolutionSelector`。CameraX `Preview` 預設鎖定 4:3（`1440×1080`），而 `PreviewView` 的 `fitCenter`（`ViewPort.FIT`）會取所有綁定用例的交集矩形，導致 HAL 即使以 16:9 拍攝 `5312×2988`（或錄製 `1920×1080`），CameraX 仍在 CPU 端以 Skia 裁成 4:3（`3984×2988`、耗時 ~2 秒；錄影裁成 `1080×1440`／`720×960`）。
+- **修正**：於 `packages/apps/Aperture/.../CameraActivity.kt` 中，`CameraMode.PHOTO` 將 `previewResolutionSelector` 設為與 `photoAspectRatio` 相同的 `AspectRatioStrategy(..., FALLBACK_RULE_AUTO)`；`CameraMode.VIDEO` 依畫質設為 16:9（SD 為 4:3）；`CameraMode.QR` 重設為 `null`。系統映像同步移除舊版 `oat/arm/Aperture.{odex,vdex}` 以避免過期快取。
+- **隔離／回退方式**：
+  - 僅保留 MFC 核心改動、回退 Aperture：將 r42 的 `/system/product/app/Aperture/Aperture.apk`（與 `oat/`）換回，或還原 `patches/packages/apps/Aperture/test-only-r43/` 單一提交並重編 `Aperture`。
+
+| 檔案 | 說明 |
+|---|---|
+| `lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip` | r43 完整測試安裝包：核心 `#56`（`R43MFC` + `R43PDMFC`）+ 修正比例的 `Aperture.apk` |
+| `boot-r43-permissive.img` | r43 獨立開機映像（核心 `#56`，含 `SEANDROIDENFORCE` 尾標，DTB/ramdisk/cmdline 與 r42 一致） |
+| `SHA256SUMS-20261230-r3` | r43 SHA256 校驗碼 |
+
+修補檔：
+- 核心：`patches/kernel/samsung/universal5433/test-only-r43/`
+- 相機 App：`patches/packages/apps/Aperture/test-only-r43/`
+
+```
+f7fe704b73c7505ff2a9a57a1f9774c568a133be7b5dd68aa1701cac8721fedf  lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip
+f5221b8b86a2ea723c80fdb287b71dfb3889335b29f23e7f78983aa7c34b4f21  boot-r43-permissive.img
+```
+
+### r43 test build (released: `v20.0-20261230-trhpltexx-r43`)
+Based on r42, this build contains two stability-first changes that can be isolated or reverted independently (**big cores `cpu4–7` remain OFF**, `R30CPU` untouched; `n910u_blcheck.sh` unchanged). **Flash the full ZIP** (updates both `boot.img` and `system`). Not yet tested on the device. If boot fails or reboots, capture logs in TWRP first, then flash the full **r42** package.
+
+#### Change 1 (Kernel `#56`): Re-enable MFC hardware H.264 encoder (`/dev/video7` / `OMX.Exynos.AVC.Encoder`)
+- **Root cause**: r30 hung in `exynos_smc(SMC_DRM_FW_LOADING)`; r32 skipped `SMC_DRM_*` yet still froze at `OnBootPhase_550` because `R29PD` kept `pd-mfc` permanently on, so `exynos_pd_mfc_power_on_pre/post()` (`gateclks_mfc`, CMU restore, `exynos_pd_notify_power_state` for SysMMU, `SYSREG_MFC0` NoC timeout & dynamic clock gating, and BTS setup) never ran — the same root cause `R39PDCAM` fixed for camera PDs.
+- **Fix**: Allow `pd-mfc` alongside `pd-cam1/cam0/isp` in stock runtime-PM (`R43PDMFC`); replace blanket `R33MFC` `-ENODEV` with encoder-only allow (`MFCNODE_ENCODER`, `/dev/video7`) gated by `/sys/module/s5p_mfc/parameters/r43_mfc_enc` (default `1`) while keeping decoder (`/dev/video6`) and DRM nodes (`/dev/video8`, `/dev/video9`) bypassed (`-ENODEV`); skip `SMC_DRM_*`, secure DRM FW ION alloc, and `MFCBUF_DRM` switching.
+- **How to isolate / revert**: Disable at runtime with `echo 0 > /sys/module/s5p_mfc/parameters/r43_mfc_enc`, or flash r42's `boot.img` (kernel `#55`) in TWRP / revert `patches/kernel/samsung/universal5433/test-only-r43/`.
+
+#### Change 2 (Userspace `Aperture.apk`): Make photo/video preview and output follow 16:9 / 4:3 selection
+- **Root cause**: `CameraActivity.bindCameraUseCases()` set `imageCaptureResolutionSelector` with `photoAspectRatio` but left `cameraController.previewResolutionSelector` unset. CameraX `Preview` stayed 4:3 (`1440x1080`), and `PreviewView`'s `fitCenter` (`ViewPort.FIT`) intersected bound use cases to 4:3, cropping 16:9 photos (`5312x2988` -> `3984x2988` on CPU via Skia) and 16:9 videos (`1920x1080` -> `1440x1080`).
+- **Fix**: Set `cameraController.previewResolutionSelector` with `AspectRatioStrategy(..., FALLBACK_RULE_AUTO)` matching `photoAspectRatio` in `PHOTO` mode and 16:9 (4:3 for SD) in `VIDEO` mode, and `null` in `QR` mode. Removed stale `oat/arm/Aperture.{odex,vdex}` from `system.img`.
+- **How to isolate / revert**: Restore r42's `/system/product/app/Aperture/` or revert `patches/packages/apps/Aperture/test-only-r43/` and rebuild `Aperture`.
+
+Patches:
+- Kernel: `patches/kernel/samsung/universal5433/test-only-r43/`
+- Aperture: `patches/packages/apps/Aperture/test-only-r43/`
+
 ## 來源與致謝
 - 裝置樹、核心、vendor blob：**ananjaser1211 / universal5433** 組織的 **lineage-18.1** 分支（device trelte-common、trhpltexx、kernel universal5433、proprietary vendor、hardware samsung_slsi）。
 - 系統：**官方 LineageOS lineage-20.0**，由本專案自行升級移植。
