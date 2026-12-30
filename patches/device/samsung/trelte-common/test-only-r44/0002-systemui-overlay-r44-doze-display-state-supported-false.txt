@@ -1,0 +1,14 @@
+r44 AOD overlay change (binary resource, not a source rebuild)
+
+File: /system/vendor/overlay/SystemUI__auto_generated_rro_vendor.apk
+Resource: bool/doze_display_state_supported
+Before: true
+After: false
+
+resources.arsc boolean payload at file offset 912 changed from ff ff ff ff to 00 00 00 00.
+APK re-signed with the same testkey (sha256 A4:0D:A8:0A:59:D1:70:CA:A9:50:CF:15:C1:8C:45:4D:47:A3:9B:26:98:9D:8B:64:0E:CD:74:5B:A7:1B:F5:DC).
+
+Shipped overlay sha256: c7a4e65b1ba1fc649f844f44c0a3eefb381e5644e925b70cc16a082656c8ebe7
+Original overlay sha256 is the r43 copy.
+
+Revert: restore the r43 overlay, or set the boolean back to true and resign, or flash r43.

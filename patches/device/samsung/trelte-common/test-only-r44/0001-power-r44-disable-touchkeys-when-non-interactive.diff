@@ -1,0 +1,9 @@
+Equivalent source intent for the shipped power HAL binary patch.
+The source tree was not modified or rebuilt.
+
+In Power::setInteractive(false):
+- If panel brightness <= 0, keep the existing behavior: disable sec_touchscreen and sec_touchkey.
+- If panel brightness > 0, do not return early before the touchkey handling.
+  Leave sec_touchscreen enabled, but still disable sec_touchkey unless touchkeys_blocked.
+
+Binary details: 0003-power-hal-r44-binary-patch.txt

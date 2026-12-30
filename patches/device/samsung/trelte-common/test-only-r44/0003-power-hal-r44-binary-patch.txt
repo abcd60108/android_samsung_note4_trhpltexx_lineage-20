@@ -1,0 +1,16 @@
+r44 touchkey binary patch of the installed power HAL, revised so AOD keeps the touchscreen.
+
+File: /system/vendor/bin/hw/android.hardware.power@1.0-service.universal5433
+Original sha256: 82e64ec643e7019c43634b3db0397419a091a5a82de6cab4596852bc25c1cc17
+Previous r44 patch sha256 (disabled touchscreen too): 03dc61b0119726e25c550a29b4247e234fd23ec8b0c1d032d59d1fc36608fa57
+Shipped sha256: 3ec90b64b580e66bc96da5ce90df44c917506e69741341644ecafcc9513d7d29
+
+0x4ce2 remains original: 2a db  blt.n 0x4d3a
+  brightness < 1 and non-interactive: disable sec_touchscreen and sec_touchkey.
+
+0x4ce4, file offset 0x3ce4:
+  before: 77 4d  ldr r5, [pc, #476]
+  after:  37 e0  b.n 0x4d56
+  non-interactive and brightness >= 1: skip the touchscreen disable and the log, and run the touchkey disable.
+
+Revert: restore the original binary from r43, or flash r43.
