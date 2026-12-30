@@ -1,0 +1,214 @@
+From b8a642d92fe3f98a49176ea2f8ae82ecc05df8d2 Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@local>
+Date: Thu, 31 Dec 2026 00:31:44 +0800
+Subject: [PATCH] exynos5433: r46 TEST ONLY - safe post-boot big-core bring-up
+ with 1400 MHz cap and abort fallback (R46CPU)
+
+Keep R30CPU's safe late_initcall_sync big-core offline so the entire
+Android boot completes identically to r45 on little cores cpu0-3.
+
+Add /sys/module/cpu/parameters/r46_big_cores (0=offline, 1=online) and
+/sys/module/cpu/parameters/r46_big_max_khz (default 1400000):
+- When switched to 1 after boot completes, disable dm_cpu_hotplug (so
+  the EAGLE cluster is never SMC power-cycled), cap big-cluster max
+  frequency conservatively at 1400 MHz via PM_QOS_CPU_FREQ_MAX, and
+  bring cpu4..7 online sequentially with automatic rollback on any
+  cpu_up() error.
+- If an external abort (R27ABT) occurs on cpu4..7, immediately block
+  big-core cpu_up() and schedule emergency offline of cpu7..4.
+- Writing 0 to /sys/module/cpu/parameters/r46_big_cores immediately
+  offlines cpu7..4 and blocks re-onlining.
+---
+ arch/arm/mach-exynos/n910u-r21-alive.c |   6 ++
+ drivers/cpufreq/dm_cpu_hotplug.c       |   9 ++
+ kernel/cpu.c                           | 132 +++++++++++++++++++++++++
+ 3 files changed, 147 insertions(+)
+
+diff --git a/arch/arm/mach-exynos/n910u-r21-alive.c b/arch/arm/mach-exynos/n910u-r21-alive.c
+index d57c5ad3d..dd6c7f81a 100644
+--- a/arch/arm/mach-exynos/n910u-r21-alive.c
++++ b/arch/arm/mach-exynos/n910u-r21-alive.c
+@@ -792,6 +792,12 @@ void n910u_r27_record_abort(unsigned long addr, unsigned int fsr,
+ 		       (unsigned)(a[A_INFO] & 0xf),
+ 		       (a[A_INFO] & (1u << 4)) ? "user" : "kern", a[A_MS]);
+ 	}
++#ifdef CONFIG_HOTPLUG_CPU
++	if ((a[A_INFO] & 0xf) >= 4) {
++		extern void r46_emergency_offline_big_cores(unsigned int cpu);
++		r46_emergency_offline_big_cores(a[A_INFO] & 0xf);
++	}
++#endif
+ }
+ 
+ static void __init r24_read_reset_reason(void)
+diff --git a/drivers/cpufreq/dm_cpu_hotplug.c b/drivers/cpufreq/dm_cpu_hotplug.c
+index ee42dc62c..03fbf1710 100644
+--- a/drivers/cpufreq/dm_cpu_hotplug.c
++++ b/drivers/cpufreq/dm_cpu_hotplug.c
+@@ -140,6 +140,15 @@ static void exynos_dm_hotplug_disable(void)
+ 	mutex_unlock(&dm_hotplug_lock);
+ }
+ 
++/* N910U r46 TEST ONLY (R46CPU): disable dynamic hotplug before onlining big cores */
++void r46_disable_dm_hotplug(void)
++{
++	if (!exynos_dm_hotplug_disabled()) {
++		pr_info("R46CPU: disabling dm_cpu_hotplug to prevent EAGLE cluster SMC power-cycling\n");
++		exynos_dm_hotplug_disable();
++	}
++}
++
+ #ifdef CONFIG_ARGOS
+ void argos_dm_hotplug_enable(void)
+ {
+diff --git a/kernel/cpu.c b/kernel/cpu.c
+index 64fb632cb..e42fc1028 100644
+--- a/kernel/cpu.c
++++ b/kernel/cpu.c
+@@ -13,6 +13,9 @@
+ #include <linux/oom.h>
+ #include <linux/rcupdate.h>
+ #include <linux/export.h>
++#include <linux/moduleparam.h>
++#include <linux/pm_qos.h>
++#include <linux/workqueue.h>
+ #include <linux/bug.h>
+ #include <linux/kthread.h>
+ #include <linux/stop_machine.h>
+@@ -846,4 +849,133 @@ static int __init r30_offline_big_cores(void)
+ 	return 0;
+ }
+ late_initcall_sync(r30_offline_big_cores);
++
++/*
++ * N910U r46 TEST ONLY (R46CPU): safe post-boot big-core (CPUs 4-7) bring-up
++ * with conservative max frequency cap (default 1400 MHz), dm_cpu_hotplug
++ * disabled, rollback on cpu_up() failure, emergency offline on big-core
++ * external abort, and independent runtime toggle:
++ *   /sys/module/cpu/parameters/r46_big_cores (0=offline, 1=online)
++ *   /sys/module/cpu/parameters/r46_big_max_khz (default 1400000)
++ */
++#ifdef CONFIG_EXYNOS5_DYNAMIC_CPU_HOTPLUG
++extern void r46_disable_dm_hotplug(void);
++#else
++static inline void r46_disable_dm_hotplug(void) {}
++#endif
++
++static DEFINE_MUTEX(r46_big_lock);
++static unsigned int r46_big_cores;
++static unsigned int r46_big_max_khz = 1400000;
++static struct pm_qos_request r46_big_max_qos;
++static bool r46_qos_added;
++static atomic_t r46_emergency_triggered = ATOMIC_INIT(0);
++
++module_param(r46_big_max_khz, uint, 0644);
++
++static void r46_offline_big_cores_locked(const char *reason)
++{
++	int cpu, ret;
++	char buf[32];
++
++	r30_block_big_up = true;
++	r46_big_cores = 0;
++	for (cpu = 7; cpu >= 4; cpu--) {
++		if (!cpu_online(cpu))
++			continue;
++		ret = cpu_down(cpu);
++		pr_info("R46CPU: offline cpu%d ret=%d (%s)\n", cpu, ret, reason);
++	}
++	cpulist_scnprintf(buf, sizeof(buf), cpu_online_mask);
++	pr_info("R46CPU: big cores offlined (%s), online=%s (count=%u)\n",
++		reason, buf, num_online_cpus());
++}
++
++static int r46_online_big_cores_locked(void)
++{
++	int cpu, ret;
++	char buf[32];
++
++	r46_disable_dm_hotplug();
++	if (r46_big_max_khz >= 800000 && r46_big_max_khz <= 1900000) {
++		if (!r46_qos_added) {
++			pm_qos_add_request(&r46_big_max_qos,
++				PM_QOS_CPU_FREQ_MAX, r46_big_max_khz);
++			r46_qos_added = true;
++		} else {
++			pm_qos_update_request(&r46_big_max_qos,
++				r46_big_max_khz);
++		}
++		pr_info("R46CPU: big-cluster max freq capped at %u kHz\n",
++			r46_big_max_khz);
++	}
++
++	r30_block_big_up = false;
++	for (cpu = 4; cpu <= 7; cpu++) {
++		if (cpu_online(cpu))
++			continue;
++		ret = cpu_up(cpu);
++		pr_info("R46CPU: online cpu%d ret=%d\n", cpu, ret);
++		if (ret) {
++			pr_err("R46CPU: cpu_up(%d) failed (%d), rolling back to little cores\n",
++			       cpu, ret);
++			r46_offline_big_cores_locked("cpu_up-error");
++			return ret;
++		}
++	}
++	r46_big_cores = 1;
++	cpulist_scnprintf(buf, sizeof(buf), cpu_online_mask);
++	pr_info("R46CPU: big cores online (max=%u kHz, dm_hotplug=disabled), online=%s (count=%u)\n",
++		r46_big_max_khz, buf, num_online_cpus());
++	return 0;
++}
++
++static void r46_emergency_work_fn(struct work_struct *work)
++{
++	mutex_lock(&r46_big_lock);
++	r46_offline_big_cores_locked("external-abort");
++	mutex_unlock(&r46_big_lock);
++}
++static DECLARE_WORK(r46_emergency_work, r46_emergency_work_fn);
++
++void r46_emergency_offline_big_cores(unsigned int cpu)
++{
++	r30_block_big_up = true;
++	if (atomic_cmpxchg(&r46_emergency_triggered, 0, 1) == 0) {
++		printk(KERN_ALERT "R46CPU: scheduling emergency offline of big cores after external abort on cpu%u\n",
++		       cpu);
++		schedule_work(&r46_emergency_work);
++	}
++}
++
++static int r46_big_cores_set(const char *val, const struct kernel_param *kp)
++{
++	unsigned int v = 0;
++	int ret;
++
++	ret = kstrtouint(val, 0, &v);
++	if (ret)
++		return ret;
++	v = v ? 1 : 0;
++	if (system_state != SYSTEM_RUNNING) {
++		r46_big_cores = v;
++		return 0;
++	}
++	mutex_lock(&r46_big_lock);
++	if (v) {
++		atomic_set(&r46_emergency_triggered, 0);
++		ret = r46_online_big_cores_locked();
++	} else {
++		r46_offline_big_cores_locked("sysfs-off");
++		ret = 0;
++	}
++	mutex_unlock(&r46_big_lock);
++	return ret;
++}
++
++static struct kernel_param_ops r46_big_cores_ops = {
++	.set = r46_big_cores_set,
++	.get = param_get_uint,
++};
++module_param_cb(r46_big_cores, &r46_big_cores_ops, &r46_big_cores, 0644);
+ #endif
+-- 
+2.47.3
+

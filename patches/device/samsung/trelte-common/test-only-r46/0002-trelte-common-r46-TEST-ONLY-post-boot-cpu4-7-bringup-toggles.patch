@@ -1,0 +1,83 @@
+Apply to the init.universal5433.rc shipped in r45.
+diff --git a/rootdir/etc/init.universal5433.rc b/rootdir/etc/init.universal5433.rc
+--- a/rootdir/etc/init.universal5433.rc
++++ b/rootdir/etc/init.universal5433.rc
+@@ -863,4 +863,19 @@
+     user system
+     group system radio
+ 
+-
++# N910U r46 TEST ONLY (B, C): post-boot big cores and TWRP disable flags
++on post-fs-data
++    mkdir /data/vendor/n910u 0700 root root
++    exec - root root -- /system/bin/sh /system/vendor/etc/n910u_r46.sh flags
++
++service vendor.n910u_r46_cpu /system/bin/sh /system/vendor/etc/n910u_r46.sh boot
++    disabled
++    oneshot
++    user root
++    group root
++
++on property:sys.boot_completed=1
++    start vendor.n910u_r46_cpu
++
++on property:persist.vendor.n910u.r46_big_cores=0
++    write /sys/module/cpu/parameters/r46_big_cores 0
+diff --git a/rootdir/etc/n910u_r46.sh b/rootdir/etc/n910u_r46.sh
+new file mode 100644
+--- /dev/null
++++ b/rootdir/etc/n910u_r46.sh
+@@ -0,0 +1,38 @@
++#!/system/bin/sh
++# N910U r46 TEST ONLY. Run as root by init.
++PATH=/system/bin:/system/xbin
++FLAGS=/data/vendor/n910u
++CONTROL=/sys/module/cpu/parameters/r46_big_cores
++
++note() {
++    echo "R46: $*" > /dev/kmsg 2>/dev/null || true
++}
++
++apply_cpu() {
++    if [ -e "$FLAGS/r46_disable_big_cores" ]; then
++        note "big cores disabled by TWRP flag"
++        echo 0 > "$CONTROL"
++    elif [ "$(getprop persist.vendor.n910u.r46_big_cores 1)" = "0" ]; then
++        note "big cores disabled by property"
++        echo 0 > "$CONTROL"
++    else
++        echo 1 > "$CONTROL"
++    fi
++}
++
++case "$1" in
++    flags)
++        if [ -e "$FLAGS/r46_disable_gps_fix" ]; then
++            setprop vendor.n910u.r46_gps_disabled 1
++        else
++            setprop vendor.n910u.r46_gps_disabled 0
++        fi
++        ;;
++    boot)
++        sleep 3
++        apply_cpu
++        ;;
++    *)
++        exit 2
++        ;;
++esac
+diff --git a/rootdir/Android.mk b/rootdir/Android.mk
+index 896df07..d530c2a 100644
+--- a/rootdir/Android.mk
++++ b/rootdir/Android.mk
+@@ -66,3 +66,10 @@ LOCAL_MODULE_PATH	:= $(TARGET_OUT_VENDOR_ETC)/init/hw
+ include $(BUILD_PREBUILT)
+ 
+ 
++include $(CLEAR_VARS)
++LOCAL_MODULE := n910u_r46.sh
++LOCAL_MODULE_TAGS := optional
++LOCAL_MODULE_CLASS := ETC
++LOCAL_SRC_FILES := etc/n910u_r46.sh
++LOCAL_MODULE_PATH := $(TARGET_OUT_VENDOR_ETC)
++include $(BUILD_PREBUILT)

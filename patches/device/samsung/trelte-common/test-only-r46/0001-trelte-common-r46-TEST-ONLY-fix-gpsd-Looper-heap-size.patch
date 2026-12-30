@@ -1,0 +1,89 @@
+diff --git a/shims/gpsd/Android.bp b/shims/gpsd/Android.bp
+index 28471e9..fb41d51 100644
+--- a/shims/gpsd/Android.bp
++++ b/shims/gpsd/Android.bp
+@@ -7,7 +7,10 @@ cc_library_shared {
+     ],
+ 
+     shared_libs: [
++        "libcutils",
++        "liblog",
+         "libsensor",
++        "libutils",
+     ],
+ }
+ 	
+diff --git a/shims/gpsd/gpsd.cpp b/shims/gpsd/gpsd.cpp
+index 76cee82..6c9a21c 100644
+--- a/shims/gpsd/gpsd.cpp
++++ b/shims/gpsd/gpsd.cpp
+@@ -14,7 +14,15 @@
+  * limitations under the License.
+  */
+ 
++#define LOG_TAG "libshim_gpsd"
++
++#include <stdlib.h>
+ #include <sys/types.h>
++#include <unistd.h>
++
++#include <cutils/properties.h>
++#include <log/log.h>
++#include <utils/Looper.h>
+ 
+ extern "C" {
+   ssize_t _ZN7android13SensorManager13getSensorListEPPKPKNS_6SensorE(void* thiz, void* list);
+@@ -28,3 +36,53 @@ extern "C" int _ZN7android13SensorManagerD1Ev();
+ extern "C" int _ZN7android13SensorManagerC1Ev() {
+     return _ZN7android13SensorManagerD1Ev();
+ }
++
++/*
++ * N910U r46 TEST ONLY (R46GPS):
++ * Stock Android 6.0 /vendor/bin/gpsd allocates 112 bytes (0x70) via
++ * operator new(unsigned int) before calling android::Looper::Looper(bool),
++ * which overflows in Android 13 where sizeof(android::Looper) is larger
++ * (two std::unordered_map members + uint64_t mNextRequestSeq), corrupting
++ * mResponses and causing SIGSEGV (fault addr 0x8) in Looper::pollInner().
++ *
++ * Independent off switches:
++ *   adb:  setprop persist.vendor.n910u.r46_gps_fix 0 && killall gpsd
++ *   TWRP: touch /data/vendor/n910u/r46_disable_gps_fix
++ */
++static int r46_gps_fix_enabled(void) {
++    static int cached = -1;
++    static __thread bool in_check = false;
++
++    if (cached != -1)
++        return cached;
++    if (in_check)
++        return 0;
++
++    in_check = true;
++    int enabled = 1;
++    if (property_get_bool("vendor.n910u.r46_gps_disabled", false)) {
++        enabled = 0;
++    } else if (!property_get_bool("persist.vendor.n910u.r46_gps_fix", true)) {
++        enabled = 0;
++    }
++    cached = enabled;
++    ALOGI("R46GPS: gpsd Looper size fix %s (sizeof(Looper)=%zu)",
++          enabled ? "ENABLED" : "DISABLED", sizeof(android::Looper));
++    in_check = false;
++    return cached;
++}
++
++extern "C" void* _Znwj(size_t size) {
++    static int logged = 0;
++    if (size == 112 && r46_gps_fix_enabled()) {
++        size_t alloc_size = sizeof(android::Looper);
++        if (alloc_size < size)
++            alloc_size = size;
++        if (logged < 4) {
++            logged++;
++            ALOGI("R46GPS: upgraded Looper new(%zu) -> %zu bytes", size, alloc_size);
++        }
++        return calloc(1, alloc_size);
++    }
++    return malloc(size ? size : 1);
++}

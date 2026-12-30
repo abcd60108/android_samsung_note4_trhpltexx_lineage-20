@@ -333,3 +333,43 @@ Built on top of r44. The only change is kernel `#58` (branch `los20-n910u-r45`, 
 In r44 logs, when the rear camera restreamed at 3008x3000 and HWC opened `/dev/video23` (`13c00000.gsc`), `gsc_runtime_resume()` timed out setting parent `aclk_gscl_333` of `mout_aclk_gscl_333_user` (`MUX_REG=0x1`, `MUX_STAT_REG=0x14`), culminating in a `WDTRESET`. `gate_top_gscl` (`ENABLE_IP_TOP` bit 7) lacks `CLK_IGNORE_UNUSED` and is gated off by `clk_disable_unused()` at `late_initcall_sync`, while `R29PD` kept `pd-gscl` and its logical subdomains `spd-gscl0/1/2` always-on so stock `exynos_pd_gscl_power_on_pre/post` (re-enabling `gateclks_gscl`, restoring CMU state, notifying SysMMU, and setting `SYSREG_GSCL+0x700`) never ran. `R45GSC` restores stock runtime-PM for `pd-gscl` and `spd-gscl0/1/2` (queuing child subdomains before their parent in `exynos_pm_domain_idle()`), and guards `pm_runtime_get/pm_runtime_get_sync` failure in `drivers/media/platform/exynos/gsc/gsc-m2m.c` by balancing `pm_runtime_put_noidle()`, completing vb2 buffers with `VB2_BUF_STATE_ERROR`, and calling `v4l2_m2m_job_finish()`.
 
 在 r44 紀錄中，當後鏡頭以 3008x3000 重開串流且 HWC 開啟 `/dev/video23`（`13c00000.gsc`）時，`gsc_runtime_resume()` 切換 `mout_aclk_gscl_333_user` 的上層時脈 `aclk_gscl_333` 發生逾時（`MUX_REG=0x1`、`MUX_STAT_REG=0x14`），最終觸發 `WDTRESET`。原因是 `gate_top_gscl`（`ENABLE_IP_TOP` bit 7）沒有 `CLK_IGNORE_UNUSED`，開機末段被 `clk_disable_unused()` 關閉，而 `R29PD` 將 `pd-gscl` 與三個邏輯子電源域 `spd-gscl0/1/2` 維持常開，導致原廠 `exynos_pd_gscl_power_on_pre/post`（重新開啟 `gateclks_gscl`、還原 CMU、通知 SysMMU 與設定 `SYSREG_GSCL+0x700`）從未執行。`R45GSC` 為 `pd-gscl` 與 `spd-gscl0/1/2` 恢復原廠 runtime-PM（於 `exynos_pm_domain_idle()` 先排入子電源域再排入父電源域關電），並在 `drivers/media/platform/exynos/gsc/gsc-m2m.c` 的 `pm_runtime_get/pm_runtime_get_sync` 失敗時改以 `pm_runtime_put_noidle()` 平衡計數、以 `VB2_BUF_STATE_ERROR` 完成 vb2 緩衝區並呼叫 `v4l2_m2m_job_finish()`。
+
+## r46 TEST ONLY / r46 TEST ONLY
+
+Built on top of r45. Includes two independent TEST ONLY changes, each with its own off switch so failures can be isolated: **(B)** safe post-boot bring-up of the big cores (`cpu4-7`) in kernel `#59` (branch `los20-n910u-r46`, commit `b8a642d92`, marker `R46CPU`) plus `init.universal5433.rc` triggers, and **(C)** a `libshim_gpsd.so` fix for repeated `gpsd` SIGSEGV crashes (`fault addr 0x8`, marker `R46GPS`).
+
+以 r45 為基礎，包含兩項可獨立關閉的 TEST ONLY 變更：**（B）**核心 `#59`（分支 `los20-n910u-r46`，commit `b8a642d92`，標記 `R46CPU`）搭配 `init.universal5433.rc` 在開機完成後安全啟用大核心 `cpu4-7`，以及 **（C）**`libshim_gpsd.so` 修正 `gpsd` 反覆 SIGSEGV 當機（`fault addr 0x8`，標記 `R46GPS`）。
+
+- Zip: `lineage-20.0-20261231-UNOFFICIAL-r2-trhpltexx-permissive.zip` (624,270,085 bytes, sha256 `faa05a9c7abaef967c685156e26d82d5cab9149757462f742aaeb7af38d92ec0`)
+- `boot-r46-permissive.img`: 7,225,360 bytes, sha256 `77e022ee77922c9618e7fcaa34c78ced2ade37f6a727405cd850e37028082694`
+- Installer guard / 安裝程式檢查檔 `install/bin/n910u_blcheck.sh`: sha256 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`
+
+### 1. (B) Safe post-boot bring-up of big cores cpu4-7 / 開機完成後安全啟用大核心 cpu4-7
+
+- `kernel/samsung/universal5433/test-only-r46/0001-exynos5433-r46-TEST-ONLY-safe-post-boot-big-core-bri.patch`
+- `device/samsung/trelte-common/test-only-r46/0002-trelte-common-r46-TEST-ONLY-post-boot-cpu4-7-bringup-toggles.patch`
+
+In r25–r28, 8/8 `FSR=0x1406` imprecise external aborts hit `cpu4-7` before `R29PD`, `R29IDLE`, and `R32` (`CONFIG_RT_GROUP_SCHED=n`) existed, while `dm_cpu_hotplug` dynamically power-cycled the EAGLE cluster and boosted up to 1900 MHz. `R46CPU` keeps `R30CPU`'s early offline so Android boots identically to r45 on `cpu0-3`, then 3 seconds after `sys.boot_completed=1` writes `1` to `/sys/module/cpu/parameters/r46_big_cores`: disabling `dm_cpu_hotplug`, capping big-cluster frequency at a conservative 1400 MHz (`r46_big_max_khz`), onlining `cpu4..7` with rollback on error, and arming an emergency offline callback from `R27ABT` if an external abort ever hits `cpu4..7`.
+
+在 r25–r28 階段，8 次 `FSR=0x1406` 外部異常全發生在 `cpu4-7`，當時尚未套用 `R29PD`、`R29IDLE` 與 `R32`，且 `dm_cpu_hotplug` 持續動態斷電／上電大核叢集並拉頻至 1900 MHz。`R46CPU` 保留 `R30CPU` 讓系統先以 `cpu0-3` 與 r45 完全相同的方式完成開機，在 `sys.boot_completed=1` 後延遲 3 秒再寫入 `/sys/module/cpu/parameters/r46_big_cores`：關閉 `dm_cpu_hotplug`、以 `PM_QOS_CPU_FREQ_MAX` 將大核最高頻保守限制在 1400 MHz（可由 `r46_big_max_khz` 調整）、逐核上線 `cpu4..7`（任一核失敗自動退回離線），並於 `R27ABT` 掛載緊急降級回呼，若大核再次發生外部異常會立即鎖定並排程離線 `cpu7..4`。
+
+Off switches / 關閉開關：
+- adb (immediate & persistent / 立即生效且跨重開機保留): `adb shell setprop persist.vendor.n910u.r46_big_cores 0` (or `echo 0 > /sys/module/cpu/parameters/r46_big_cores`)
+- TWRP: `mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r46_disable_big_cores`
+
+### 2. (C) Fix repeated gpsd SIGSEGV (fault addr 0x8) / 修正 gpsd 反覆 SIGSEGV（fault addr 0x8）
+
+- `device/samsung/trelte-common/test-only-r46/0001-trelte-common-r46-TEST-ONLY-fix-gpsd-Looper-heap-size.patch`
+
+Stock Android 6.0 `/vendor/bin/gpsd` allocates 112 bytes (`0x70`, Android 6.0 `sizeof(android::Looper)`) via `operator new(unsigned int)` (`_Znwj`) before invoking `android::Looper::Looper(bool)`. Android 13's `libutils.so` enlarged `android::Looper` (adding `mRequests`, `mSequenceNumberByFd`, and `mNextRequestSeq`), causing heap overflow and `mResponses` corruption (`fault addr 0x8` in `Vector<Looper::Response>::do_copy`). `libshim_gpsd.so` (loaded exclusively into `gpsd` via `TARGET_LD_SHIM_LIBS`) now intercepts `_Znwj(112)` and upgrades the allocation to `sizeof(android::Looper)` zero-initialized via `calloc`.
+
+原廠 Android 6.0 的 `/vendor/bin/gpsd` 透過 `operator new(unsigned int)`（`_Znwj`）僅配置 112 bytes（`0x70`，即 Android 6.0 的 `sizeof(android::Looper)`）便呼叫 `android::Looper::Looper(bool)`。Android 13 的 `libutils.so` 擴大了 `android::Looper` 結構（新增 `mRequests`、`mSequenceNumberByFd` 與 `mNextRequestSeq`），導致堆積溢位並破壞 `mResponses`（於 `Vector<Looper::Response>::do_copy` 觸發 `fault addr 0x8`）。僅載入於 `gpsd` 的 `libshim_gpsd.so`（透過 `TARGET_LD_SHIM_LIBS`）現攔截 `_Znwj(112)` 並改以 `calloc` 配置 `sizeof(android::Looper)` 大小的清零記憶體。
+
+Off switches / 關閉開關：
+- adb: `adb shell setprop persist.vendor.n910u.r46_gps_fix 0` (then `stop gpsd && start gpsd` or reboot)
+- TWRP: `mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r46_disable_gps_fix`
+
+The root service `vendor.n910u_r46_cpu` runs `/system/vendor/etc/n910u_r46.sh` after boot. The same script runs once as root during `post-fs-data`, before gpsd starts, and translates the GPS TWRP flag into `vendor.n910u.r46_gps_disabled`. Run `adb root` before setting properties over adb. TWRP flags take precedence; remove the flag and reset the corresponding property to 1, then reboot, to re-enable.
+開機後由 root 服務 `vendor.n910u_r46_cpu` 執行 `/system/vendor/etc/n910u_r46.sh`。同一支腳本也會在 gpsd 啟動前的 `post-fs-data` 階段以 root 執行，將 GPS 的 TWRP 標記轉換為 `vendor.n910u.r46_gps_disabled`。使用 adb 設定屬性前請先執行 `adb root`。TWRP 標記優先；要恢復時，移除標記並將對應屬性設回 1，然後重新開機。
+
+Fallback / 退回版本: r45 (`lineage-20.0-20261230-UNOFFICIAL-r8-trhpltexx-permissive.zip`).
