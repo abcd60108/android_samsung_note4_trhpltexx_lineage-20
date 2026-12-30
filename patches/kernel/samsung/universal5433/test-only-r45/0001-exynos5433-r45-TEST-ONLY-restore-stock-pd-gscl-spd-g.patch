@@ -1,0 +1,238 @@
+From 7c35218f8ab2c031d50be485425d32a5a9363562 Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@local>
+Date: Wed, 30 Dec 2026 23:39:45 +0800
+Subject: [PATCH] exynos5433: r45 TEST ONLY - restore stock pd-gscl/spd-gscl
+ runtime-PM and guard gsc m2m resume (R45GSC)
+
+In r44 logs, when HWC opened /dev/video23 (13c00000.gsc) during rear
+camera 3008x3000 restream, gsc_runtime_resume() timed out setting
+mout_aclk_gscl_333_user parent to aclk_gscl_333 (MUX_REG=1,
+MUX_STAT_REG=0x14), and gsc_m2m_device_run() aborted without balancing
+pm_runtime or completing the v4l2_m2m job, culminating in a WDTRESET.
+
+Root cause (same mechanism as R39PDCAM and R43PDMFC): gate_top_gscl
+(ENABLE_IP_TOP bit 7) lacks CLK_IGNORE_UNUSED and is gated off by
+clk_disable_unused() at late_initcall_sync, while R29PD kept pd-gscl
+and its logical subdomains spd-gscl0/1/2 always-on so stock
+exynos_pd_gscl_power_on_pre/post (re-enabling gateclks_gscl, restoring
+CMU state, notifying SysMMU, and setting SYSREG_GSCL+0x700) never ran.
+
+Fix (R45GSC):
+- Allow pd-gscl and spd-gscl0/1/2 to use stock runtime-PM power off/on,
+  and queue late-boot power-off for child subdomains before their parent
+  in exynos_pm_domain_idle().
+- In drivers/media/platform/exynos/gsc/gsc-m2m.c gsc_m2m_device_run(),
+  when pm_runtime_get/pm_runtime_get_sync fails, log R45GSC, balance
+  pm_runtime_put_noidle(), complete queued vb2 buffers with
+  VB2_BUF_STATE_ERROR, and call v4l2_m2m_job_finish() cleanly.
+---
+ arch/arm/mach-exynos/pm_domains.c           | 91 +++++++++++++++------
+ drivers/media/platform/exynos/gsc/gsc-m2m.c | 14 +++-
+ 2 files changed, 78 insertions(+), 27 deletions(-)
+
+diff --git a/arch/arm/mach-exynos/pm_domains.c b/arch/arm/mach-exynos/pm_domains.c
+index d7f7ef8af..aeb576366 100644
+--- a/arch/arm/mach-exynos/pm_domains.c
++++ b/arch/arm/mach-exynos/pm_domains.c
+@@ -163,9 +163,10 @@ static int exynos_pd_power(struct exynos_pm_domain *pd, int power_flags)
+ extern void genpd_queue_power_off_work(struct generic_pm_domain *genpd);
+ #endif
+ 
+-/* N910U r39/r43 TEST ONLY (R39PDCAM + R43PDMFC): allow stock runtime-PM power
+- * off/on ONLY for the camera power-domain subtree (pd-cam1, pd-cam0, pd-isp)
+- * and pd-mfc. All other Exynos power domains remain R29PD always-on. */
++/* N910U r39/r43/r45 TEST ONLY (R39PDCAM + R43PDMFC + R45GSC): allow stock
++ * runtime-PM power off/on for the camera subtree (pd-cam1, pd-cam0, pd-isp),
++ * pd-mfc, and the GScaler subtree (pd-gscl, spd-gscl0/1/2). All other Exynos
++ * power domains remain R29PD always-on. */
+ static bool exynos_is_cam_pd(const char *name)
+ {
+ 	return name && (!strcmp(name, "pd-cam1") ||
+@@ -178,9 +179,28 @@ static bool exynos_is_mfc_pd(const char *name)
+ 	return name && !strcmp(name, "pd-mfc");
+ }
+ 
++static bool exynos_is_gscl_pd(const char *name)
++{
++	return name && (!strcmp(name, "pd-gscl") ||
++			!strcmp(name, "spd-gscl0") ||
++			!strcmp(name, "spd-gscl1") ||
++			!strcmp(name, "spd-gscl2"));
++}
++
+ static bool exynos_is_rtpm_pd(const char *name)
+ {
+-	return exynos_is_cam_pd(name) || exynos_is_mfc_pd(name);
++	return exynos_is_cam_pd(name) ||
++		exynos_is_mfc_pd(name) ||
++		exynos_is_gscl_pd(name);
++}
++
++static const char *exynos_rtpm_pd_tag(const char *name)
++{
++	if (exynos_is_gscl_pd(name))
++		return "R45GSC";
++	if (exynos_is_mfc_pd(name))
++		return "R43PDMFC";
++	return "R39PDCAM";
+ }
+ 
+ static int exynos_genpd_power_on(struct generic_pm_domain *genpd)
+@@ -193,15 +213,15 @@ static int exynos_genpd_power_on(struct generic_pm_domain *genpd)
+ 		return -EINVAL;
+ 	}
+ 
+-	if (exynos_is_cam_pd(pd->name))
+-		pr_info("R39PDCAM: %s power_on start (bts=%d)\n", pd->name, pd->bts);
+-	else if (exynos_is_mfc_pd(pd->name))
+-		pr_info("R43PDMFC: %s power_on start (bts=%d)\n", pd->name, pd->bts);
++	if (exynos_is_rtpm_pd(pd->name))
++		pr_info("%s: %s power_on start (bts=%d)\n",
++			exynos_rtpm_pd_tag(pd->name), pd->name, pd->bts);
+ 
+ 	/* clock enable before pd on */
+ 	if (pd->cb && pd->cb->on_pre) {
+-		if (exynos_is_cam_pd(pd->name))
+-			pr_info("R39PDCAM: %s on_pre\n", pd->name);
++		if (exynos_is_rtpm_pd(pd->name))
++			pr_info("%s: %s on_pre\n",
++				exynos_rtpm_pd_tag(pd->name), pd->name);
+ 		pd->cb->on_pre(pd);
+ 	}
+ 
+@@ -213,8 +233,9 @@ static int exynos_genpd_power_on(struct generic_pm_domain *genpd)
+ 	}
+ 
+ 	if (pd->cb && pd->cb->on_post) {
+-		if (exynos_is_cam_pd(pd->name))
+-			pr_info("R39PDCAM: %s on_post\n", pd->name);
++		if (exynos_is_rtpm_pd(pd->name))
++			pr_info("%s: %s on_post\n",
++				exynos_rtpm_pd_tag(pd->name), pd->name);
+ 		pd->cb->on_post(pd);
+ 	}
+ 
+@@ -226,10 +247,9 @@ static int exynos_genpd_power_on(struct generic_pm_domain *genpd)
+ 		bts_initialize(pd->name, true);
+ #endif
+ 
+-	if (exynos_is_cam_pd(pd->name))
+-		pr_info("R39PDCAM: %s power_on done\n", pd->name);
+-	else if (exynos_is_mfc_pd(pd->name))
+-		pr_info("R43PDMFC: %s power_on done\n", pd->name);
++	if (exynos_is_rtpm_pd(pd->name))
++		pr_info("%s: %s power_on done\n",
++			exynos_rtpm_pd_tag(pd->name), pd->name);
+ 
+ 	return 0;
+ }
+@@ -248,15 +268,17 @@ static int exynos_genpd_power_off(struct generic_pm_domain *genpd)
+ 	struct exynos_pm_domain *pd = container_of(genpd, struct exynos_pm_domain, genpd);
+ 	int ret;
+ 
+-	/* N910U r29/r39/r43 TEST ONLY (R39PDCAM + R43PDMFC): keep other Exynos power
+-	 * domains ON at runtime (R29PD), while allowing pd-cam1/pd-cam0/pd-isp and
+-	 * pd-mfc to follow the stock runtime-PM power off/on path. */
++	/* N910U r29/r39/r43/r45 TEST ONLY (R39PDCAM + R43PDMFC + R45GSC): keep
++	 * other Exynos power domains ON at runtime (R29PD), while allowing
++	 * pd-cam1/pd-cam0/pd-isp, pd-mfc, and pd-gscl/spd-gscl0-2 to follow the
++	 * stock runtime-PM power off/on path. */
+ 	if (!exynos_is_rtpm_pd(pd->name)) {
+-		pr_info_once("R29PD: runtime power-domain power-off disabled except pd-cam1/cam0/isp and pd-mfc\n");
++		pr_info_once("R29PD: runtime power-domain power-off disabled except pd-cam1/cam0/isp, pd-mfc, pd-gscl\n");
+ 		return -EBUSY;
+ 	}
+ 
+-	pr_info("R39PDCAM: %s power_off start (bts=%d)\n", pd->name, pd->bts);
++	pr_info("%s: %s power_off start (bts=%d)\n",
++		exynos_rtpm_pd_tag(pd->name), pd->name, pd->bts);
+ 
+ 	if (unlikely(!pd->off)) {
+ 		pr_err(PM_DOMAIN_PREFIX "%s can't support power off!\n", genpd->name);
+@@ -271,7 +293,8 @@ static int exynos_genpd_power_off(struct generic_pm_domain *genpd)
+ #endif
+ 
+ 	if (pd->cb && pd->cb->off_pre) {
+-		pr_info("R39PDCAM: %s off_pre\n", pd->name);
++		pr_info("%s: %s off_pre\n",
++			exynos_rtpm_pd_tag(pd->name), pd->name);
+ 		pd->cb->off_pre(pd);
+ 	}
+ 
+@@ -282,11 +305,13 @@ static int exynos_genpd_power_off(struct generic_pm_domain *genpd)
+ 	}
+ 
+ 	if (pd->cb && pd->cb->off_post) {
+-		pr_info("R39PDCAM: %s off_post\n", pd->name);
++		pr_info("%s: %s off_post\n",
++			exynos_rtpm_pd_tag(pd->name), pd->name);
+ 		pd->cb->off_post(pd);
+ 	}
+ 
+-	pr_info("R39PDCAM: %s power_off done\n", pd->name);
++	pr_info("%s: %s power_off done\n",
++		exynos_rtpm_pd_tag(pd->name), pd->name);
+ 
+ 	return 0;
+ }
+@@ -672,6 +697,8 @@ static __init int exynos_pm_domain_idle(void)
+ 	pr_info("R39PDCAM: Keeping non-camera unused power domains on; powering off pd-isp/pd-cam0/pd-cam1\n");
+ 
+ 	for_each_compatible_node(np, NULL, "samsung,exynos-pd") {
++		struct device_node *child;
++
+ 		if (!of_device_is_available(np))
+ 			continue;
+ 		pdev = of_find_device_by_node(np);
+@@ -680,8 +707,22 @@ static __init int exynos_pm_domain_idle(void)
+ 		pd = platform_get_drvdata(pdev);
+ 		if (!pd || !exynos_is_rtpm_pd(pd->name))
+ 			continue;
++		for_each_child_of_node(np, child) {
++			struct platform_device *sub_pdev;
++			struct exynos_pm_domain *sub_pd;
++
++			sub_pdev = of_find_device_by_node(child);
++			if (!sub_pdev)
++				continue;
++			sub_pd = platform_get_drvdata(sub_pdev);
++			if (!sub_pd || !exynos_is_rtpm_pd(sub_pd->name))
++				continue;
++			pr_info("%s: queuing late-boot power off for %s\n",
++				exynos_rtpm_pd_tag(sub_pd->name), sub_pd->name);
++			genpd_queue_power_off_work(&sub_pd->genpd);
++		}
+ 		pr_info("%s: queuing late-boot power off for %s\n",
+-			exynos_is_mfc_pd(pd->name) ? "R43PDMFC" : "R39PDCAM", pd->name);
++			exynos_rtpm_pd_tag(pd->name), pd->name);
+ 		genpd_queue_power_off_work(&pd->genpd);
+ 	}
+ #else
+diff --git a/drivers/media/platform/exynos/gsc/gsc-m2m.c b/drivers/media/platform/exynos/gsc/gsc-m2m.c
+index 2da48d8f5..24526068a 100644
+--- a/drivers/media/platform/exynos/gsc/gsc-m2m.c
++++ b/drivers/media/platform/exynos/gsc/gsc-m2m.c
+@@ -182,8 +182,18 @@ static void gsc_m2m_device_run(void *priv)
+ 	else
+ 		ret = pm_runtime_get_sync(&gsc->pdev->dev);
+ 
+-	if (ret < 0) {
+-		gsc_err("fail to pm_runtime_get");
++	if (ret < 0 && ret != -EINPROGRESS) {
++		struct vb2_buffer *src_vb, *dst_vb;
++
++		gsc_err("R45GSC: fail to pm_runtime_get (%d), aborting m2m job", ret);
++		pm_runtime_put_noidle(&gsc->pdev->dev);
++		src_vb = v4l2_m2m_src_buf_remove(ctx->m2m_ctx);
++		dst_vb = v4l2_m2m_dst_buf_remove(ctx->m2m_ctx);
++		if (src_vb)
++			v4l2_m2m_buf_done(src_vb, VB2_BUF_STATE_ERROR);
++		if (dst_vb)
++			v4l2_m2m_buf_done(dst_vb, VB2_BUF_STATE_ERROR);
++		v4l2_m2m_job_finish(gsc->m2m.m2m_dev, ctx->m2m_ctx);
+ 		return;
+ 	}
+ 
+-- 
+2.47.3
+

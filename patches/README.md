@@ -315,3 +315,21 @@ Revert: flash the r43 boot image or the r43 zip (kernel `#56`), or revert this k
 
 Fallback: r43, `lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip`.
 退回版本：r43（`lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip`）。
+
+## r45 TEST ONLY / r45 TEST ONLY
+
+Built on top of r44. The only change is kernel `#58` (branch `los20-n910u-r45`, commit `7c35218f8`, marker `R45GSC`), which fixes the camera GScaler (`mout_aclk_gscl_333_user`) clock mux timeout and `WDTRESET`. The system image, ramdisk, DTB, cmdline and recovery are exactly the same as r44.
+
+以 r44 為基礎，唯一的變更是核心 `#58`（分支 `los20-n910u-r45`，commit `7c35218f8`，標記 `R45GSC`），修正相機 GScaler（`mout_aclk_gscl_333_user`）時脈 mux 逾時與 `WDTRESET`。system 映像檔、ramdisk、DTB、cmdline 與 recovery 均與 r44 完全相同。
+
+- Zip: `lineage-20.0-20261230-UNOFFICIAL-r8-trhpltexx-permissive.zip` (624,276,090 bytes, sha256 `4660ac9705f91c2791e31c69b32e30c3135fe8d3a474d1c7bad9bec3ee268e95`)
+- `boot-r45-permissive.img`: 7,223,312 bytes, sha256 `2b1bb14526d628d5155c7eea9b4d5deed143157ee88a396419ab1eb448d6eddc`
+- Installer guard / 安裝程式檢查檔 `install/bin/n910u_blcheck.sh`: sha256 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`
+
+### 1. Camera GScaler clock hang / 相機 GScaler 時脈卡死
+
+- `kernel/samsung/universal5433/test-only-r45/0001-exynos5433-r45-TEST-ONLY-restore-stock-pd-gscl-spd-g.patch`
+
+In r44 logs, when the rear camera restreamed at 3008x3000 and HWC opened `/dev/video23` (`13c00000.gsc`), `gsc_runtime_resume()` timed out setting parent `aclk_gscl_333` of `mout_aclk_gscl_333_user` (`MUX_REG=0x1`, `MUX_STAT_REG=0x14`), culminating in a `WDTRESET`. `gate_top_gscl` (`ENABLE_IP_TOP` bit 7) lacks `CLK_IGNORE_UNUSED` and is gated off by `clk_disable_unused()` at `late_initcall_sync`, while `R29PD` kept `pd-gscl` and its logical subdomains `spd-gscl0/1/2` always-on so stock `exynos_pd_gscl_power_on_pre/post` (re-enabling `gateclks_gscl`, restoring CMU state, notifying SysMMU, and setting `SYSREG_GSCL+0x700`) never ran. `R45GSC` restores stock runtime-PM for `pd-gscl` and `spd-gscl0/1/2` (queuing child subdomains before their parent in `exynos_pm_domain_idle()`), and guards `pm_runtime_get/pm_runtime_get_sync` failure in `drivers/media/platform/exynos/gsc/gsc-m2m.c` by balancing `pm_runtime_put_noidle()`, completing vb2 buffers with `VB2_BUF_STATE_ERROR`, and calling `v4l2_m2m_job_finish()`.
+
+在 r44 紀錄中，當後鏡頭以 3008x3000 重開串流且 HWC 開啟 `/dev/video23`（`13c00000.gsc`）時，`gsc_runtime_resume()` 切換 `mout_aclk_gscl_333_user` 的上層時脈 `aclk_gscl_333` 發生逾時（`MUX_REG=0x1`、`MUX_STAT_REG=0x14`），最終觸發 `WDTRESET`。原因是 `gate_top_gscl`（`ENABLE_IP_TOP` bit 7）沒有 `CLK_IGNORE_UNUSED`，開機末段被 `clk_disable_unused()` 關閉，而 `R29PD` 將 `pd-gscl` 與三個邏輯子電源域 `spd-gscl0/1/2` 維持常開，導致原廠 `exynos_pd_gscl_power_on_pre/post`（重新開啟 `gateclks_gscl`、還原 CMU、通知 SysMMU 與設定 `SYSREG_GSCL+0x700`）從未執行。`R45GSC` 為 `pd-gscl` 與 `spd-gscl0/1/2` 恢復原廠 runtime-PM（於 `exynos_pm_domain_idle()` 先排入子電源域再排入父電源域關電），並在 `drivers/media/platform/exynos/gsc/gsc-m2m.c` 的 `pm_runtime_get/pm_runtime_get_sync` 失敗時改以 `pm_runtime_put_noidle()` 平衡計數、以 `VB2_BUF_STATE_ERROR` 完成 vb2 緩衝區並呼叫 `v4l2_m2m_job_finish()`。
