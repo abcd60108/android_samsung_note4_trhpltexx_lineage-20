@@ -289,96 +289,57 @@ Numbering restarts at r37 because the GitHub releases and tags of 舊 r37／舊 
 
 - frameworks/av/test-only-r38/0001-libcameraservice-allow-HIDL-device-1.0-in-findDeviceInfoLocked.patch — r38 TEST ONLY: in CameraProviderManager::findDeviceInfoLocked, lower the HIDL minimum version from {3, 2} to {1, 0} so enumerated HAL1 device@1.0 cameras are found by getCameraCount, collectDeviceIdsLocked, getResourceCost, getSystemCameraKindLocked, getCameraInfo, HAL1 openSession, and the flashlight path. Camera3 HIDL open returns INVALID_OPERATION for HAL major < 3 instead of casting to HidlDeviceInfo3; AIDL open rejects a non-AIDL provider; HAL1 openSession rejects a non-HAL1 device. Built on top of the r36 HAL1 restore. Only /system/lib/libcameraservice.so is replaced in the new r37 system image; boot.img is identical to new r37 (kernel #55, R39PDCAM). New r37 field result: boots, camera power-domain power-off succeeded, camera app showed 「未在設備上找到相機」, and the device count was 0 because of the {3, 2} minimum. pd-cam1 can't add device exynos-fimc-is-companion is a harmless duplicate add after probe deferral.
 
-## r44 TEST ONLY（本機，尚未上傳） / r44 TEST ONLY (local, not uploaded)
+ r44 TEST ONLY (local, not uploaded)$/ r44 TEST ONLY (local, not uploaded)
 
-Built on top of r43. Kernel `#57` (commit `2d96f7a07`, marker `R44HALL`). The earlier kernel-only r44 zip was moved to `/var/tmp/n910u-artifacts-r44/previous-hall-only/` and was not deleted. Installer guard `install/bin/n910u_blcheck.sh` sha256 remains `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`.
+Built on top of r43. Keeps r43 kernel `#56` (`boot.img` sha256 `f5221b8b86a2ea723c80fdb287b71dfb3889335b29f23e7f78983aa7c34b4f21`) unchanged. Installer guard `install/bin/n910u_blcheck.sh` sha256 remains `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`. Zip: `lineage-20.0-20261230-UNOFFICIAL-r5-trhpltexx-permissive.zip` (624,290,079 bytes, sha256 `5b3cc3235b715e9053ecdf3cf9e1cc250ce2f7e35f9daaf643c7e5bb74a452a8`).
 
-以 r43 為基礎。核心 `#57`（commit `2d96f7a07`，標記 `R44HALL`）。先前只有霍爾修正的 r44 zip 已移到 `/var/tmp/n910u-artifacts-r44/previous-hall-only/`，沒有刪除。安裝程式檢查檔 `install/bin/n910u_blcheck.sh` 的 sha256 維持 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`。
+以 r43 為基礎，完整保留 r43 核心 `#56`（`boot.img` sha256 `f5221b8b86a2ea723c80fdb287b71dfb3889335b29f23e7f78983aa7c34b4f21`）。安裝程式檢查檔 `install/bin/n910u_blcheck.sh` 的 sha256 維持 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`。刷機包：`lineage-20.0-20261230-UNOFFICIAL-r5-trhpltexx-permissive.zip`（624,290,079 位元組，sha256 `5b3cc3235b715e9053ecdf3cf9e1cc250ce2f7e35f9daaf643c7e5bb74a452a8`）。
 
-### 1. False flip-cover / 誤判皮套
-
-- `kernel/samsung/universal5433/test-only-r44/0001-exynos5433-r44-TEST-ONLY-ignore-false-hall-lid-close.patch`
-
-With no flip cover installed, the hall sensor still reported lid closed. One closed interval at 18:16:27 lasted about 35 seconds, so a short debounce would not reject it. The kernel still logs the raw GPIO, but always reports `SW_LID` open. FlipFlap therefore does not show the rectangular blue cover clock, and the lid does not request sleep.
-
-沒有安裝皮套時，霍爾感測器仍會回報 lid closed。18:16:27 的 closed 狀態維持約 35 秒，短 debounce 擋不住。核心仍記錄原始 GPIO，但一律回報 `SW_LID` 為打開。因此 FlipFlap 不會再顯示矩形藍色皮套時鐘，lid 也不會因此要求休眠。
-
-Side effect: a real closed flip cover no longer shows the cover screen.
-代價：真正的皮套闔上也不會再顯示皮套畫面。
-
-Revert: flash the r43 boot image or the r43 zip (kernel `#56`).
-還原：刷回 r43 的 boot 或 r43 zip（核心 `#56`）。
-
-### 2. Real AOD / 真正的隨顯螢幕
+### 1. Real AOD / 真正的隨顯螢幕
 
 - `device/samsung/trelte-common/test-only-r44/0002-systemui-overlay-r44-doze-display-state-supported-false.txt`
 
-The vendor SystemUI overlay had `doze_display_state_supported=true`. This panel has no usable doze display state for AOD: the photographed blue rectangle was the false cover UI, and the display logs only showed ON and OFF. r44 sets that boolean to false, so `DozeScreenStatePreventingAdapter` maps `STATE_DOZE` to `STATE_ON`. AOD is then drawn as a normal ON frame at the doze brightness.
+The vendor SystemUI overlay (`/system/vendor/overlay/SystemUI__auto_generated_rro_vendor.apk`) had `bool/doze_display_state_supported=true`, while this panel only supports `ON` and `OFF` display states. r44 sets that boolean to `false`, so `DozeScreenStatePreventingAdapter` maps `STATE_DOZE` to `STATE_ON` and draws AOD as a normal ON frame at the doze brightness with a black light-reveal scrim.
 
-SystemUI vendor overlay 原本是 `doze_display_state_supported=true`。這片面板沒有可用的 doze 顯示狀態來顯示 AOD：照片裡的藍色矩形是誤判皮套畫面，顯示記錄只有 ON 與 OFF。r44 把這個布林值改成 false，讓 `DozeScreenStatePreventingAdapter` 把 `STATE_DOZE` 對應成 `STATE_ON`。AOD 因此以一般 ON 畫面、隨顯亮度繪製。
-
-Black background: in AOD, the light-reveal scrim reveal amount ends at 0, which is an opaque black scrim, and the shade stops showing the wallpaper while that scrim is opaque. The AOD front scrim opacity table is 0, so it does not cover the white clock. This was checked in the LineageOS 20 SystemUI source, not on the device.
-
-黑色背景：進入 AOD 時，light-reveal scrim 的 reveal amount 最後為 0，也就是不透明黑幕；該黑幕不透明時，通知欄不再顯示桌布。AOD 前景 scrim 的透明度表是 0，所以不會蓋住白色時鐘。這是依 LineageOS 20 的 SystemUI 原始碼核對，尚未在實機上確認。
-
-Power key: the bug report already shows `Waking up from Dozing` for `WAKE_REASON_POWER_BUTTON`. The stuck cover was what kept the blue rectangle on screen. After the hall fix, the power key should leave AOD.
-
-電源鍵：錯誤報告已顯示電源鍵會從 Dozing 喚醒。卡住的是誤判皮套的藍色矩形。霍爾修正之後，電源鍵應能離開 AOD。
+SystemUI vendor overlay（`/system/vendor/overlay/SystemUI__auto_generated_rro_vendor.apk`）原本為 `bool/doze_display_state_supported=true`，但這片面板只支援 `ON` 與 `OFF` 顯示狀態。r44 把該布林值改為 `false`，讓 `DozeScreenStatePreventingAdapter` 把 `STATE_DOZE` 對應成 `STATE_ON`，以一般 ON 畫面搭配隨顯亮度與黑色 scrim 繪製 AOD。
 
 Revert: restore the r43 overlay (`doze_display_state_supported=true`), or flash r43.
 還原：恢復 r43 的 overlay（`doze_display_state_supported=true`），或刷回 r43。
 
-### 3. No touchkey vibration in AOD or while the screen is off / AOD 或螢幕未亮時觸控鍵不震動
+### 2. No touchkey vibration in AOD or while the screen is off / AOD 或螢幕未亮時觸控鍵不震動
 
 - `device/samsung/trelte-common/test-only-r44/0001-power-r44-disable-touchkeys-when-non-interactive.diff`
 - `device/samsung/trelte-common/test-only-r44/0003-power-hal-r44-binary-patch.txt`
 
-`Power::setInteractive(false)` returned early when `/sys/class/backlight/panel/brightness` was greater than 0, and did not write `sec_touchkey/enabled`. AOD drawn as an ON frame keeps that brightness above 0, so the capacitive back and recents keys stayed powered. `sec_touchkey.kl` marks `BACK` and `APP_SWITCH` as `VIRTUAL`. The framework vibrates a virtual key on press even when the device is not interactive, unless the key is SLEEP. Disabling the touchkey input powers the controller and its LED off.
+`Power::setInteractive(false)` in `/system/vendor/bin/hw/android.hardware.power@1.0-service.universal5433` previously returned early whenever `/sys/class/backlight/panel/brightness > 0`, leaving `sec_touchkey` powered and vibrating during AOD. In r44, `0x4ce2` keeps the original `blt.n` so `brightness == 0` disables both `sec_touchscreen` and `sec_touchkey`, while `brightness > 0` jumps from `0x4ce4` to `0x4d56` to disable `sec_touchkey` only and keep `sec_touchscreen` enabled for AOD taps. Power and HOME belong to `gpio-keys` and remain unaffected.
 
-當面板亮度大於 0 時，`Power::setInteractive(false)` 會提前返回，不會寫入 `sec_touchkey/enabled`。AOD 若以 ON 畫面顯示，亮度仍大於 0，電容式返回鍵與最近鍵就保持供電。`sec_touchkey.kl` 把 `BACK` 與 `APP_SWITCH` 標成 `VIRTUAL`。框架在按下虛擬鍵時會震動，即使裝置不是互動狀態，除非該鍵是 SLEEP。停用觸控鍵會關掉控制器與按鍵背光。
+`/system/vendor/bin/hw/android.hardware.power@1.0-service.universal5433` 的 `Power::setInteractive(false)` 原本在面板亮度大於 0 時會提前返回，導致 AOD 期間 `sec_touchkey` 仍供電且按壓會震動。r44 保留 `0x4ce2` 原本的 `blt.n`，在亮度為 0 時同時停用 `sec_touchscreen` 與 `sec_touchkey`；非互動且亮度大於 0 時從 `0x4ce4` 跳到 `0x4d56`，只停用 `sec_touchkey` 並保持 `sec_touchscreen` 啟用以接收 AOD 點擊。電源鍵與 HOME 屬於 `gpio-keys`，不受影響。
 
-The installed binary was later revised so AOD can still receive screen taps. The `blt.n` at `0x4ce2` stays the original branch: if brightness is 0, both `sec_touchscreen` and `sec_touchkey` are disabled. If the device is not interactive and brightness is above 0, execution jumps from `0x4ce4` to the touchkey handling at `0x4d56`, so only `sec_touchkey` is disabled and `sec_touchscreen` stays enabled. Power and HOME are `gpio-keys` (`HOME` is `WAKE_DROPPED`) and are not disabled by this change.
-
-後來為了讓 AOD 仍能收到螢幕點擊，二進位改成：`0x4ce2` 維持原本的 `blt.n`，亮度為 0 時同時停用 `sec_touchscreen` 與 `sec_touchkey`。非互動且亮度大於 0 時，從 `0x4ce4` 跳到 `0x4d56` 的觸控鍵處理，只停用 `sec_touchkey`，`sec_touchscreen` 保持啟用。電源鍵與 HOME 屬於 `gpio-keys`（`HOME` 為 `WAKE_DROPPED`），這項修改不會停用它們。
-
-Side effect: while the screen is fully off, the touchscreen is still powered down. During AOD the touchscreen stays on so taps can be delivered.
-代價：螢幕完全關閉時，觸控螢幕仍會斷電。AOD 期間觸控螢幕保持開啟，才能收到點擊。
-
-Revert: restore the original power HAL binary from r43, or flash r43.
+Revert: restore the r43 power HAL binary, or flash r43.
 還原：恢復 r43 的 power HAL 二進位，或刷回 r43。
 
+### 3. AOD single tap to brighten + double tap to wake / AOD 點一下變亮、點兩下喚醒
+
+- `frameworks/base/test-only-r44/0001-SystemUI-r44-AOD-single-tap-to-brighten-pulse.patch`
+
+Rebuilt `/system/system_ext/priv-app/SystemUI/SystemUI.apk` (signed with the tree's platform key, sha256 `86a6235a1bf135a76815a4d27965d1ac8ed90289a389bf3181bff590f0abcf96`) and removed the stale `/system/system_ext/priv-app/SystemUI/oat/arm/SystemUI.{odex,vdex}`.
+
+重新編譯 `/system/system_ext/priv-app/SystemUI/SystemUI.apk`（使用同平台金鑰簽署，sha256 `86a6235a1bf135a76815a4d27965d1ac8ed90289a389bf3181bff590f0abcf96`），並移除舊的 `/system/system_ext/priv-app/SystemUI/oat/arm/SystemUI.{odex,vdex}`。
+
+- **Single tap during AOD**: `PulsingGestureListener.onSingleTapConfirmed` calls `DozeHost.fireTapPulse()` -> `DozeTriggers.requestPulse(REASON_SENSOR_TAP)`, entering `DOZE_PULSING` for ~6 seconds. `DozeServiceHost.setPulsing(true)` enables `setForceDozeBrightness(true)` so `DozeScreenBrightness` overrides doze auto-brightness and raises brightness from the dim AOD level (25) to a brighter pulse level (75–180 depending on user brightness), then resets back to 25 when `DOZE_PULSE_DONE` runs.
+- **Double tap during AOD**: `PulsingGestureListener.onDoubleTapEvent` continues to call `wakeUpIfDozing` directly without waiting for single-tap confirmation.
+
+- **AOD 點一下變亮**：`PulsingGestureListener.onSingleTapConfirmed` 呼叫 `DozeHost.fireTapPulse()` -> `DozeTriggers.requestPulse(REASON_SENSOR_TAP)`，進入約 6 秒的 `DOZE_PULSING`。`DozeServiceHost.setPulsing(true)` 開啟 `setForceDozeBrightness(true)`，讓 `DozeScreenBrightness` 暫時覆蓋隨顯自動亮度，將亮度從原本偏暗的 AOD（25）提高至 75–180（依使用者亮度設定），脈衝結束（`DOZE_PULSE_DONE`）後恢復回 25。
+- **AOD 點兩下喚醒**：`PulsingGestureListener.onDoubleTapEvent` 維持直接呼叫 `wakeUpIfDozing` 喚醒螢幕。
+
+Revert: restore the r43 `SystemUI.apk` and `oat/arm/SystemUI.{odex,vdex}`, or flash r43.
+還原：恢復 r43 的 `SystemUI.apk` 與 `oat/arm/SystemUI.{odex,vdex}`，或刷回 r43。
+
+### 4. Screen-off touch & AOD timeout note / 螢幕全關觸控與 AOD 逾時說明
+
+The STM `fts_ts` driver in kernel `#56` has no hardware low-power single-tap gesture (`FTS_SUPPORT_SIDE_GESTURE` and `FTS_SUPPORT_STRINGLIB` are undefined, `EVENTID_GESTURE` is unhandled), and InputReader disables `sec_touchscreen` when Display 0 is off. Detecting taps while the panel is off would require keeping the touchscreen powered and draining battery, so touch stays off when the panel is off. Without tap-to-reshow while off, AOD stays on continuously instead of timing out to screen-off (press Power or HOME to wake).
+
+核心 `#56` 的 STM `fts_ts` 驅動沒有硬體低功耗單擊手勢（未啟用 `FTS_SUPPORT_SIDE_GESTURE` 與 `FTS_SUPPORT_STRINGLIB`，`EVENTID_GESTURE` 也未處理），且螢幕關閉時 InputReader 會停用 `sec_touchscreen`。若要在面板關閉時偵測點擊就得讓觸控維持供電而增加耗電，因此螢幕全關時維持關閉觸控。既然螢幕全關時不啟用點擊重顯，AOD 就不加自動熄屏逾時，維持常亮（按電源鍵或 HOME 鍵即可喚醒）。
+
 Fallback: r43, `lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip`.
-退回版本：r43。
-
-### 4. AOD single tap to brighten, double tap to wake / AOD 點一下變亮、點兩下開啟畫面
-
-With `doze_display_state_supported=false`, AOD keeps the panel ON, and the revised power HAL leaves `sec_touchscreen` enabled while brightness is above 0. SystemUI `PulsingGestureListener` receives those touches while dozing and the screen is still ON.
-
-`doze_display_state_supported=false` 時，AOD 讓面板保持 ON。修正後的 power HAL 在亮度大於 0 時不關閉 `sec_touchscreen`。SystemUI 的 `PulsingGestureListener` 在 dozing 且螢幕仍為 ON 時會收到這些觸控。
-
-Double tap: `onDoubleTapEvent` calls `wakeUpIfDozing` when `double_tap_to_wake` is enabled. The bugreport has that setting unset, and the default is true. This is the existing SystemUI path; no SystemUI code was changed. It has not been tested on the device.
-
-點兩下：`onDoubleTapEvent` 在 `double_tap_to_wake` 開啟時呼叫 `wakeUpIfDozing`。錯誤報告裡這個設定未寫入，預設為 true。這是原本的 SystemUI 路徑，沒有改 SystemUI 程式。尚未在實機上測試。
-
-Single tap: `onSingleTapUp` does nothing unless `singleTapEnabled` is true, and that requires a non-empty `config_dozeTapSensorType`. On this device the string is empty, so a single tap does not brighten AOD. Even if that sensor type were set, the existing handler fully wakes instead of pulsing brighter. A correct single-tap pulse needs a SystemUI change, and SystemUI has an odex. That change was not made, to avoid an unstable SystemUI patch.
-
-點一下：除非 `singleTapEnabled` 為 true，否則 `onSingleTapUp` 不做事，而這需要非空的 `config_dozeTapSensorType`。本機這個字串是空的，所以點一下不會讓 AOD 變亮。即使設定了該感測器類型，現有處理也是完全喚醒，不是提高亮度。要正確做到點一下變亮，需要改 SystemUI，而 SystemUI 有 odex。為避免不穩定的 SystemUI 修改，這項沒有做。
-
-Revert: the touch behavior follows change 3. Flash r43 to drop all r44 changes.
-還原：觸控行為跟隨第 3 項。刷回 r43 可去掉全部 r44 變更。
-
-### 5. Double tap to wake while AOD is off / 未開 AOD、螢幕全關時點兩下喚醒
-
-The STM `fts_touch` driver has a low-power mode used for side gestures and black-UI swipe gestures. It does not implement double-tap-to-wake, and it never reports `KEY_WAKEUP`. `FTS_SUPPORT_SIDE_GESTURE` is not defined. The power HAL `TAP_TO_WAKE_NODE` is commented out, and `config_supportDoubleTapWake` is false, so the LineageOS double-tap wake setting is not wired to the controller.
-
-STM `fts_touch` 驅動有低功耗模式，用於側邊手勢與黑屏滑動，但沒有實作雙擊喚醒，也不會回報 `KEY_WAKEUP`。`FTS_SUPPORT_SIDE_GESTURE` 未定義。power HAL 的 `TAP_TO_WAKE_NODE` 被註解掉，`config_supportDoubleTapWake` 為 false，因此 LineageOS 的雙擊喚醒設定沒有接到觸控控制器。
-
-When the screen is fully off, InputReader disables `sec_touchscreen` because the viewport is not active, and the driver powers the controller off (`fts_power_ctrl: off`). Keeping full touch powered while the screen is off would drain the battery, and it still would not give a stable low-power double-tap wake. This was not implemented.
-
-螢幕完全關閉時，InputReader 會因為 viewport 未啟用而停用 `sec_touchscreen`，驅動會讓控制器斷電（`fts_power_ctrl: off`）。螢幕關閉時若讓觸控維持全速供電會耗電，而且仍然得不到穩定的低功耗雙擊喚醒。因此沒有實作這項。
-
-Touchkeys stay disabled while the screen is off, so back and recents do not vibrate.
-螢幕關閉時觸控鍵維持停用，返回鍵與最近鍵不會震動。
-
-Revert: nothing was changed for this item.
-還原：這一項沒有修改。
+退回版本：r43（`lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip`）。
