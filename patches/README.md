@@ -291,9 +291,13 @@ Numbering restarts at r37 because the GitHub releases and tags of 舊 r37／舊 
 
 ## r44 TEST ONLY / r44 TEST ONLY
 
-Built on top of r43. Kernel `#57` (commit `2d96f7a07`, marker `R44HALL`) adds the false flip-cover fix to the r43 kernel. The ramdisk, DTB and cmdline are the same as r43. `boot-r44-permissive.img`: 7,223,312 bytes, sha256 `d36e92206842b60f3b96f73672c0791f2aa8b7d3e532967567793efa3e0017fd`. Installer guard `install/bin/n910u_blcheck.sh` sha256 remains `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`. Zip: `lineage-20.0-20261230-UNOFFICIAL-r6-trhpltexx-permissive.zip` (624,288,031 bytes, sha256 `c3259e5dcd86e56c7052666aabf5f888af87d3f267d3a9a998f40e4f107e76d3`).
+Built on top of r43. The only change is kernel `#57` (commit `2d96f7a07`, marker `R44HALL`), which fixes false flip-cover detection. The system image, ramdisk, DTB, cmdline and recovery are exactly the same as r43.
 
-以 r43 為基礎。核心 `#57`（commit `2d96f7a07`，標記 `R44HALL`）在 r43 核心上加入皮套誤判修正。ramdisk、DTB 與 cmdline 均與 r43 相同。`boot-r44-permissive.img`：7,223,312 位元組，sha256 `d36e92206842b60f3b96f73672c0791f2aa8b7d3e532967567793efa3e0017fd`。安裝程式檢查檔 `install/bin/n910u_blcheck.sh` 的 sha256 維持 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`。刷機包：`lineage-20.0-20261230-UNOFFICIAL-r6-trhpltexx-permissive.zip`（624,288,031 位元組，sha256 `c3259e5dcd86e56c7052666aabf5f888af87d3f267d3a9a998f40e4f107e76d3`）。
+以 r43 為基礎，唯一的變更是核心 `#57`（commit `2d96f7a07`，標記 `R44HALL`），修正皮套誤判。system 映像檔、ramdisk、DTB、cmdline 與 recovery 均與 r43 完全相同。
+
+- Zip: `lineage-20.0-20261230-UNOFFICIAL-r7-trhpltexx-permissive.zip` (624,276,090 bytes, sha256 `27a2aa4075d22c04e3271f248b3d06a2496b3eecb361c67363251fc4856acf6d`)
+- `boot-r44-permissive.img`: 7,223,312 bytes, sha256 `d36e92206842b60f3b96f73672c0791f2aa8b7d3e532967567793efa3e0017fd`
+- Installer guard / 安裝程式檢查檔 `install/bin/n910u_blcheck.sh`: sha256 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`
 
 ### 1. False flip-cover / 誤判皮套
 
@@ -308,52 +312,6 @@ Side effect: a real closed flip cover no longer shows the cover screen.
 
 Revert: flash the r43 boot image or the r43 zip (kernel `#56`), or revert this kernel patch and rebuild.
 還原：刷入 r43 的 boot 或 r43 zip（核心 `#56`），或還原這個核心修補檔後重新編譯。
-
-### 2. Real AOD / 真正的隨顯螢幕
-
-- `device/samsung/trelte-common/test-only-r44/0002-systemui-overlay-r44-doze-display-state-supported-false.txt`
-
-The vendor SystemUI overlay (`/system/vendor/overlay/SystemUI__auto_generated_rro_vendor.apk`) had `bool/doze_display_state_supported=true`, while this panel only supports `ON` and `OFF` display states. r44 sets that boolean to `false`, so `DozeScreenStatePreventingAdapter` maps `STATE_DOZE` to `STATE_ON` and draws AOD as a normal ON frame at the doze brightness with a black light-reveal scrim.
-
-SystemUI vendor overlay（`/system/vendor/overlay/SystemUI__auto_generated_rro_vendor.apk`）原本為 `bool/doze_display_state_supported=true`，但這片面板只支援 `ON` 與 `OFF` 顯示狀態。r44 把該布林值改為 `false`，讓 `DozeScreenStatePreventingAdapter` 把 `STATE_DOZE` 對應成 `STATE_ON`，以一般 ON 畫面搭配隨顯亮度與黑色 scrim 繪製 AOD。
-
-Revert: restore the r43 overlay (`doze_display_state_supported=true`), or flash r43.
-還原：恢復 r43 的 overlay（`doze_display_state_supported=true`），或刷回 r43。
-
-### 3. No touchkey vibration in AOD or while the screen is off / AOD 或螢幕未亮時觸控鍵不震動
-
-- `device/samsung/trelte-common/test-only-r44/0001-power-r44-disable-touchkeys-when-non-interactive.diff`
-- `device/samsung/trelte-common/test-only-r44/0003-power-hal-r44-binary-patch.txt`
-
-`Power::setInteractive(false)` in `/system/vendor/bin/hw/android.hardware.power@1.0-service.universal5433` previously returned early whenever `/sys/class/backlight/panel/brightness > 0`, leaving `sec_touchkey` powered and vibrating during AOD. In r44, `0x4ce2` keeps the original `blt.n` so `brightness == 0` disables both `sec_touchscreen` and `sec_touchkey`, while `brightness > 0` jumps from `0x4ce4` to `0x4d56` to disable `sec_touchkey` only and keep `sec_touchscreen` enabled for AOD taps. Power and HOME belong to `gpio-keys` and remain unaffected.
-
-`/system/vendor/bin/hw/android.hardware.power@1.0-service.universal5433` 的 `Power::setInteractive(false)` 原本在面板亮度大於 0 時會提前返回，導致 AOD 期間 `sec_touchkey` 仍供電且按壓會震動。r44 保留 `0x4ce2` 原本的 `blt.n`，在亮度為 0 時同時停用 `sec_touchscreen` 與 `sec_touchkey`；非互動且亮度大於 0 時從 `0x4ce4` 跳到 `0x4d56`，只停用 `sec_touchkey` 並保持 `sec_touchscreen` 啟用以接收 AOD 點擊。電源鍵與 HOME 屬於 `gpio-keys`，不受影響。
-
-Revert: restore the r43 power HAL binary, or flash r43.
-還原：恢復 r43 的 power HAL 二進位，或刷回 r43。
-
-### 4. AOD single tap to brighten + double tap to wake / AOD 點一下變亮、點兩下喚醒
-
-- `frameworks/base/test-only-r44/0001-SystemUI-r44-AOD-single-tap-to-brighten-pulse.patch`
-
-Rebuilt `/system/system_ext/priv-app/SystemUI/SystemUI.apk` (signed with the tree's platform key, sha256 `86a6235a1bf135a76815a4d27965d1ac8ed90289a389bf3181bff590f0abcf96`) and removed the stale `/system/system_ext/priv-app/SystemUI/oat/arm/SystemUI.{odex,vdex}`.
-
-重新編譯 `/system/system_ext/priv-app/SystemUI/SystemUI.apk`（使用同平台金鑰簽署，sha256 `86a6235a1bf135a76815a4d27965d1ac8ed90289a389bf3181bff590f0abcf96`），並移除舊的 `/system/system_ext/priv-app/SystemUI/oat/arm/SystemUI.{odex,vdex}`。
-
-- **Single tap during AOD**: `PulsingGestureListener.onSingleTapConfirmed` calls `DozeHost.fireTapPulse()` -> `DozeTriggers.requestPulse(REASON_SENSOR_TAP)`, entering `DOZE_PULSING` for ~6 seconds. `DozeServiceHost.setPulsing(true)` enables `setForceDozeBrightness(true)` so `DozeScreenBrightness` overrides doze auto-brightness and raises brightness from the dim AOD level (25) to a brighter pulse level (75–180 depending on user brightness), then resets back to 25 when `DOZE_PULSE_DONE` runs.
-- **Double tap during AOD**: `PulsingGestureListener.onDoubleTapEvent` continues to call `wakeUpIfDozing` directly without waiting for single-tap confirmation.
-
-- **AOD 點一下變亮**：`PulsingGestureListener.onSingleTapConfirmed` 呼叫 `DozeHost.fireTapPulse()` -> `DozeTriggers.requestPulse(REASON_SENSOR_TAP)`，進入約 6 秒的 `DOZE_PULSING`。`DozeServiceHost.setPulsing(true)` 開啟 `setForceDozeBrightness(true)`，讓 `DozeScreenBrightness` 暫時覆蓋隨顯自動亮度，將亮度從原本偏暗的 AOD（25）提高至 75–180（依使用者亮度設定），脈衝結束（`DOZE_PULSE_DONE`）後恢復回 25。
-- **AOD 點兩下喚醒**：`PulsingGestureListener.onDoubleTapEvent` 維持直接呼叫 `wakeUpIfDozing` 喚醒螢幕。
-
-Revert: restore the r43 `SystemUI.apk` and `oat/arm/SystemUI.{odex,vdex}`, or flash r43.
-還原：恢復 r43 的 `SystemUI.apk` 與 `oat/arm/SystemUI.{odex,vdex}`，或刷回 r43。
-
-### 5. Screen-off touch & AOD timeout note / 螢幕全關觸控與 AOD 逾時說明
-
-The STM `fts_ts` driver in kernel `#57` has no hardware low-power single-tap gesture (`FTS_SUPPORT_SIDE_GESTURE` and `FTS_SUPPORT_STRINGLIB` are undefined, `EVENTID_GESTURE` is unhandled), and InputReader disables `sec_touchscreen` when Display 0 is off. Detecting taps while the panel is off would require keeping the touchscreen powered and draining battery, so touch stays off when the panel is off. Without tap-to-reshow while off, AOD stays on continuously instead of timing out to screen-off (press Power or HOME to wake).
-
-核心 `#57` 的 STM `fts_ts` 驅動沒有硬體低功耗單擊手勢（未啟用 `FTS_SUPPORT_SIDE_GESTURE` 與 `FTS_SUPPORT_STRINGLIB`，`EVENTID_GESTURE` 也未處理），且螢幕關閉時 InputReader 會停用 `sec_touchscreen`。若要在面板關閉時偵測點擊就得讓觸控維持供電而增加耗電，因此螢幕全關時維持關閉觸控。既然螢幕全關時不啟用點擊重顯，AOD 就不加自動熄屏逾時，維持常亮（按電源鍵或 HOME 鍵即可喚醒）。
 
 Fallback: r43, `lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip`.
 退回版本：r43（`lineage-20.0-20261230-UNOFFICIAL-r3-trhpltexx-permissive.zip`）。
