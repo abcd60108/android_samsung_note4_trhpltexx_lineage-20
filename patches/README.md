@@ -406,3 +406,48 @@ The r18 compatibility symbol is always exported, including when the R46GPS Loope
 即使關閉 R46GPS 的 Looper 修正，r18 相容符號仍會匯出。
 
 Flash the full ZIP. / 請刷完整 ZIP。
+
+## r48 (TEST ONLY) — GPS PSDS/SV Fix + Deep Sleep (`radio-interface` Wakelock) Fix
+
+Based on r47, adding two userspace fixes while keeping kernel #59, `boot.img`, and the 1400 MHz big-core cap unchanged.
+
+以 r47 為基礎，新增兩項使用者空間修正；核心 #59、`boot.img` 與大核心 1400 MHz 限頻均維持不變。
+
+- Zip: `lineage-20.0-20261231-UNOFFICIAL-r4-trhpltexx-permissive.zip` (624,274,961 bytes, sha256 `1a57ebdd002cb5e9a5d5d5e9de65c2a6109fb2c75ad123d6a6c3bafada4c1958`)
+- `boot-r48-permissive.img`: 7,225,360 bytes, sha256 `77e022ee77922c9618e7fcaa34c78ced2ade37f6a727405cd850e37028082694` (identical to r46/r47)
+- Installer guard / 安裝程式檢查檔 `install/bin/n910u_blcheck.sh`: sha256 `090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143`
+
+### Staged patches / 已暫存修補檔
+
+- `device/samsung/trelte-common/test-only-r48/0001-trelte-common-r48-TEST-ONLY-gps-psds-sv-guard-and-ril-wl-flag.patch`
+- `hardware/samsung/test-only-r48/0001-libril-r48-TEST-ONLY-radio-interface-wakelock-watchdog.patch`
+
+### What changed / 變更說明
+
+1. **GPS (`gps.conf` + `android.hardware.gnss@1.0-impl.universal5433.so`)**:
+   - Android 13 `GnssConfiguration`/`GnssPsdsDownloader` only reads `LONGTERM_PSDS_SERVER_1/2/3` and ignores legacy `XTRA_SERVER_1/2`. Added `LONGTERM_PSDS_SERVER_1/2` pointing to Broadcom's live `lto2.dat` endpoints so PSDS/LTO ephemeris download succeeds.
+   - Guarded a 4-byte out-of-bounds stack read of `gloUsedInFixMask` in `Gnss::gpsSvStatusCb` when `gps.universal5433.so` passes standard 788-byte `GpsSvStatus`.
+   - Android 13 僅讀取 `LONGTERM_PSDS_SERVER_1/2/3` 而忽略舊版 `XTRA_SERVER_1/2`，補上 Broadcom 官方 `lto2.dat` 位址以恢復星曆下載；同時修正 `Gnss::gpsSvStatusCb` 對 788 位元組 `GpsSvStatus` 越界讀取 4 位元組堆疊垃圾資料的問題。
+
+2. **Deep Sleep (`libril.so` + `n910u_r46.sh`)**:
+   - Root cause: proprietary `libsec-ril.so` (RIL v8) schedules `LazyRilInit` onto `libril`'s `eventLoop` thread via `RIL_requestTimedCallback` and never returns from it (stays blocked in `futex_wait_queue_me`), so `libril`'s 200 ms `wakeTimeoutCallback` never fires and the `radio-interface` native wakelock stays held permanently (0 suspend attempts).
+   - Fix: added a dedicated 5-second `CLOCK_MONOTONIC` watchdog thread in `hardware/samsung/ril/libril/ril.cpp` that releases `radio-interface` if no new acquire/radio event occurs for 5 s, re-arming on each new event.
+   - 根因：閉源 `libsec-ril.so`（RIL v8）把 `LazyRilInit` 排進 `libril` 的 `eventLoop` 執行緒後永不返回（長期卡在 `futex_wait_queue_me`），導致 `libril` 的 200 ms `wakeTimeoutCallback` 永遠無法觸發，`radio-interface` 喚醒鎖被永久持有（休眠嘗試次數 0）。
+   - 修正：在 `libril` 新增獨立的 5 秒 `CLOCK_MONOTONIC` 看門狗執行緒，若 5 秒內無新的通訊事件即主動釋放 `radio-interface`，每次新事件會重新計時。
+
+### Off switches / 關閉開關
+
+Run `adb root` first. TWRP flags take precedence; remove the flag and restore the property to re-enable.
+先執行 `adb root`。TWRP 標記檔優先；恢復時移除標記檔並將屬性設回 1。
+
+- Big cores / 大核心:
+  - adb: `adb shell setprop persist.vendor.n910u.r46_big_cores 0`
+  - TWRP: `mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r46_disable_big_cores`
+- GPS shim fix / GPS 修正（重新開機後生效 / reboot to apply）:
+  - adb: `adb shell setprop persist.vendor.n910u.r46_gps_fix 0`
+  - TWRP: `mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r46_disable_gps_fix`
+- RIL wakelock watchdog / RIL 喚醒鎖深睡修正（重新開機或重啟 rild 後生效 / reboot to apply）:
+  - adb: `adb shell setprop persist.vendor.n910u.r48_ril_wl_fix 0`
+  - TWRP: `mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r48_disable_ril_wl_fix`
+
+Flash the full ZIP. / 請刷完整 ZIP。

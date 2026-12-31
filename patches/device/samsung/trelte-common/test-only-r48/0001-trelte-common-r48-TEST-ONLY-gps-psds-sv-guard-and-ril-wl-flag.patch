@@ -1,0 +1,46 @@
+Subject: [PATCH] trelte-common: r48 TEST ONLY: GPS PSDS servers, SV OOB guard, RIL WL flag
+
+- configs/gps/gps.conf: add Android 13 LONGTERM_PSDS_SERVER_1/2 pointing to Broadcom LTO2 servers
+- gnss/Gnss.cpp: guard 4-byte out-of-bounds stack read of gloUsedInFixMask when svInfo->size == 788
+- rootdir/etc/n910u_r46.sh: expose /data/vendor/n910u/r48_disable_ril_wl_fix via vendor.n910u.r48_ril_wl_disabled
+---
+--- a/configs/gps/gps.conf
++++ b/configs/gps/gps.conf
+@@ -1,5 +1,7 @@
+ NTP_SERVER=pool.ntp.org
+ XTRA_SERVER_1=https://glltos1.glpals.com/4day/v3/latest/lto2.dat
+ XTRA_SERVER_2=https://glltos2.glpals.com/4day/v3/latest/lto2.dat
++LONGTERM_PSDS_SERVER_1=https://glltos1.glpals.com/4day/v3/latest/lto2.dat
++LONGTERM_PSDS_SERVER_2=https://glltos2.glpals.com/4day/v3/latest/lto2.dat
+ SUPL_HOST=supl.google.com
+ SUPL_PORT=7275
+--- a/gnss/Gnss.cpp
++++ b/gnss/Gnss.cpp
+@@ -198,8 +198,11 @@
+     uint32_t ephemerisMask = svInfo->ephemeris_mask;
+     uint32_t almanacMask = svInfo->almanac_mask;
+     uint32_t usedInFixMask = svInfo->used_in_fix_mask;
+-    // Our HALs report a bigger svinfo struct, HaxxSvStatus, which includes a GLONASS usage mask
+-    uint32_t gloUsedInFixMask = *(&(svInfo->used_in_fix_mask) + 1); // the next int
++    // Only read the extra GLONASS usage mask if the HAL actually reports a larger
++    // HaxxSvStatus struct; gps.universal5433.so only populates sizeof(GpsSvStatus) (788 B).
++    uint32_t gloUsedInFixMask = (svInfo->size >= sizeof(GpsSvStatus) + sizeof(uint32_t))
++                                        ? *(&(svInfo->used_in_fix_mask) + 1)
++                                        : 0;
+     /*
+      * Conversion from GpsSvInfo to IGnssCallback::GnssSvInfo happens below.
+      */
+--- a/rootdir/etc/n910u_r46.sh
++++ b/rootdir/etc/n910u_r46.sh
+@@ -27,6 +27,11 @@
+         else
+             setprop vendor.n910u.r46_gps_disabled 0
+         fi
++        if [ -e "$FLAGS/r48_disable_ril_wl_fix" ]; then
++            setprop vendor.n910u.r48_ril_wl_disabled 1
++        else
++            setprop vendor.n910u.r48_ril_wl_disabled 0
++        fi
+         ;;
+     boot)
+         sleep 3

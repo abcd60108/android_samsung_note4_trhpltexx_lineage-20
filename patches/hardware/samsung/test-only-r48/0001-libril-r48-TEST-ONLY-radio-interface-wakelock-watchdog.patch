@@ -1,0 +1,174 @@
+Subject: [PATCH] libril: r48 TEST ONLY: 5s watchdog release for stuck radio-interface wakelock
+
+Samsung libsec-ril.so (RIL v8) schedules LazyRilInit on libril's eventLoop thread
+and never returns from it (blocked in futex_wait_queue_me), so libril's 200ms
+wakeTimeoutCallback never fires and radio-interface stays held forever (0 suspend attempts).
+Add a 5s CLOCK_MONOTONIC watchdog thread in libril to release radio-interface when idle.
+Off switches: /data/vendor/n910u/r48_disable_ril_wl_fix or persist.vendor.n910u.r48_ril_wl_fix=0.
+---
+diff --git a/ril/libril/ril.cpp b/ril/libril/ril.cpp
+index fbce8ec..5c0a919 100644
+--- a/ril/libril/ril.cpp
++++ b/ril/libril/ril.cpp
+@@ -165,6 +165,7 @@ static size_t s_lastNITZTimeDataSize;
+ 
+ /*******************************************************************/
+ static void grabPartialWakeLock();
++static void r48ArmWlWatchdog(bool forceArm);
+ void releaseWakeLock();
+ static void wakeTimeoutCallback(void *);
+ 
+@@ -677,10 +678,123 @@ RIL_onRequestComplete(RIL_Token t, RIL_Errno e, void *response, size_t responsel
+ 
+         rwlockRet = pthread_rwlock_unlock(radioServiceRwlockPtr);
+         assert(rwlockRet == 0);
++        r48ArmWlWatchdog(false);
+     }
+     free(pRI);
+ }
+ 
++// N910U r48 TEST ONLY: Watchdog to release stuck radio-interface wakelock.
++// Samsung libsec-ril.so (RIL v8) runs LazyRilInit on libril's eventLoop thread
++// and never returns from it (blocked in futex_wait_queue_me), so libril's
++// 200ms wakeTimeoutCallback on eventLoop never fires.
++// Off switches:
++//   TWRP: /data/vendor/n910u/r48_disable_ril_wl_fix -> vendor.n910u.r48_ril_wl_disabled=1
++//   adb:  setprop persist.vendor.n910u.r48_ril_wl_fix 0
++#define R48_WAKE_LOCK_WATCHDOG_SECS 5
++
++static pthread_mutex_t s_r48WlMutex = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t s_r48WlCond;
++static bool s_r48WlCondInit = false;
++static bool s_r48WlThreadStarted = false;
++static bool s_r48WlHeld = false;
++static struct timespec s_r48WlDeadline = {0, 0};
++
++static bool r48RilWlFixEnabled() {
++    char prop[PROPERTY_VALUE_MAX] = {0};
++    property_get("vendor.n910u.r48_ril_wl_disabled", prop, "0");
++    if (strcmp(prop, "1") == 0) {
++        return false;
++    }
++    prop[0] = '\0';
++    property_get("persist.vendor.n910u.r48_ril_wl_fix", prop, "1");
++    if (strcmp(prop, "0") == 0) {
++        return false;
++    }
++    return true;
++}
++
++static bool r48TimespecReached(const struct timespec &now, const struct timespec &deadline) {
++    if (now.tv_sec != deadline.tv_sec) {
++        return now.tv_sec > deadline.tv_sec;
++    }
++    return now.tv_nsec >= deadline.tv_nsec;
++}
++
++static void *r48WlWatchdogLoop(void *) {
++    pthread_mutex_lock(&s_r48WlMutex);
++    for (;;) {
++        while (!s_r48WlHeld) {
++            pthread_cond_wait(&s_r48WlCond, &s_r48WlMutex);
++        }
++        struct timespec deadline = s_r48WlDeadline;
++        pthread_cond_timedwait(&s_r48WlCond, &s_r48WlMutex, &deadline);
++        if (!s_r48WlHeld) {
++            continue;
++        }
++        struct timespec now;
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        if (r48TimespecReached(now, s_r48WlDeadline)) {
++            s_r48WlHeld = false;
++            bool enabled = r48RilWlFixEnabled();
++            pthread_mutex_unlock(&s_r48WlMutex);
++            if (enabled) {
++                release_wake_lock(ANDROID_WAKE_LOCK_NAME);
++                RLOGI("R48RIL: watchdog released %s after %ds idle",
++                      ANDROID_WAKE_LOCK_NAME, R48_WAKE_LOCK_WATCHDOG_SECS);
++            }
++            pthread_mutex_lock(&s_r48WlMutex);
++        }
++    }
++    pthread_mutex_unlock(&s_r48WlMutex);
++    return NULL;
++}
++
++static void r48ArmWlWatchdog(bool forceArm) {
++    if (!r48RilWlFixEnabled()) {
++        return;
++    }
++    pthread_mutex_lock(&s_r48WlMutex);
++    if (!forceArm && !s_r48WlHeld) {
++        pthread_mutex_unlock(&s_r48WlMutex);
++        return;
++    }
++    if (!s_r48WlCondInit) {
++        pthread_condattr_t cattr;
++        pthread_condattr_init(&cattr);
++        pthread_condattr_setclock(&cattr, CLOCK_MONOTONIC);
++        pthread_cond_init(&s_r48WlCond, &cattr);
++        pthread_condattr_destroy(&cattr);
++        s_r48WlCondInit = true;
++    }
++    if (!s_r48WlThreadStarted) {
++        pthread_attr_t tattr;
++        pthread_attr_init(&tattr);
++        pthread_attr_setdetachstate(&tattr, PTHREAD_CREATE_DETACHED);
++        pthread_t tid;
++        if (pthread_create(&tid, &tattr, r48WlWatchdogLoop, NULL) == 0) {
++            s_r48WlThreadStarted = true;
++            RLOGI("R48RIL: started %s wakelock watchdog (%ds)",
++                  ANDROID_WAKE_LOCK_NAME, R48_WAKE_LOCK_WATCHDOG_SECS);
++        } else {
++            RLOGE("R48RIL: failed to start wakelock watchdog thread");
++        }
++        pthread_attr_destroy(&tattr);
++    }
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    s_r48WlDeadline.tv_sec = now.tv_sec + R48_WAKE_LOCK_WATCHDOG_SECS;
++    s_r48WlDeadline.tv_nsec = now.tv_nsec;
++    s_r48WlHeld = true;
++    pthread_cond_signal(&s_r48WlCond);
++    pthread_mutex_unlock(&s_r48WlMutex);
++}
++
++static void r48ClearWlWatchdog() {
++    pthread_mutex_lock(&s_r48WlMutex);
++    s_r48WlHeld = false;
++    pthread_mutex_unlock(&s_r48WlMutex);
++}
++
+ static void
+ grabPartialWakeLock() {
+     if (s_callbacks.version >= 13) {
+@@ -702,8 +816,10 @@ grabPartialWakeLock() {
+         }
+         ret = pthread_mutex_unlock(&s_wakeLockCountMutex);
+         assert(ret == 0);
++        r48ArmWlWatchdog(true);
+     } else {
+         acquire_wake_lock(PARTIAL_WAKE_LOCK, ANDROID_WAKE_LOCK_NAME);
++        r48ArmWlWatchdog(true);
+     }
+ }
+ 
+@@ -726,8 +842,10 @@ releaseWakeLock() {
+ 
+         ret = pthread_mutex_unlock(&s_wakeLockCountMutex);
+         assert(ret == 0);
++        r48ClearWlWatchdog();
+     } else {
+         release_wake_lock(ANDROID_WAKE_LOCK_NAME);
++        r48ClearWlWatchdog();
+     }
+ }
+ 
+@@ -745,6 +863,7 @@ wakeTimeoutCallback (void *param) {
+             s_wakelock_count = 0;
+             release_wake_lock(ANDROID_WAKE_LOCK_NAME);
+             ret = pthread_mutex_unlock(&s_wakeLockCountMutex);
++            r48ClearWlWatchdog();
+             assert(ret == 0);
+         }
+     } else {
