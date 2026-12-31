@@ -493,3 +493,30 @@ Run `adb root` first. TWRP flags take precedence; remove the flag and restore th
   - TWRP: `mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r48_disable_ril_wl_fix`
 
 Flash the full ZIP. / 請刷完整 ZIP。
+
+## r50 (TEST ONLY, 2026-12-31, kernel #60): R50GENPD fix for deep-sleep resume hang
+
+### Staged patch / 已暫存修補檔
+
+- `kernel/samsung/universal5433/test-only-r50/0001-PM-Domains-r50-TEST-ONLY-R50GENPD-keep-domain-active.patch`
+
+### What changed / 變更說明
+
+- **Deep-sleep resume hang fix (`R50GENPD`, `drivers/base/power/domain.c`)**:
+  - Root cause: On Exynos5433 (N910U), `exynos_genpd_power_off()` returns `-EBUSY` (due to `R29PD`) for most power domains without running `off_pre`/`s3c_pm_do_save`. Unlike runtime PM (`pm_genpd_poweroff()`), system `suspend_noirq` (`pm_genpd_sync_poweroff()`) ignored the return value, marked `genpd->status = GPD_STATE_POWER_OFF`, and decremented master `sd_count`. On `resume_noirq`, `pm_genpd_sync_poweron()` then called `exynos_genpd_power_on()` -> `on_pre`/`on_post`, restoring unsaved (zeroed) CMU registers and hanging right after `enable_nonboot_cpus` (`CPU7 is up`).
+  - Fix: `pm_genpd_sync_poweroff()` now checks the return value of `genpd->power_off()`. When non-zero and `r50_genpd_sync_fix=1` (default), it logs one `R50GENPD:` line, calls `genpd_set_active(genpd)`, and returns without marking `GPD_STATE_POWER_OFF` or decrementing master `sd_count`. On resume, `pm_genpd_sync_poweron()` skips those domains cleanly.
+  - 根因：在 Exynos5433（N910U）上，`exynos_genpd_power_off()` 因 `R29PD` 對多數電源域回傳 `-EBUSY` 且未執行 `off_pre`/`s3c_pm_do_save`。執行期電源管理（`pm_genpd_poweroff()`）會處理 `-EBUSY`，但系統休眠 `suspend_noirq`（`pm_genpd_sync_poweroff()`）忽略了回傳值，仍將電源域標記為 `GPD_STATE_POWER_OFF` 並遞減父域 `sd_count`；喚醒時 `pm_genpd_sync_poweron()` 因而呼叫 `on_pre`/`on_post`，把未保存的零值寫回 CMU 暫存器，造成在 `CPU7 is up` 之後立即卡死。
+  - 修正：`pm_genpd_sync_poweroff()` 檢查 `genpd->power_off()` 回傳值；若非 0 且 `r50_genpd_sync_fix=1`（預設開啟），則記錄一行 `R50GENPD:`、維持 `GPD_STATE_ACTIVE` 並直接返回，不遞減父域 `sd_count`；喚醒時 `pm_genpd_sync_poweron()` 會自然略過這些電源域。
+- Inherits r49 (deep sleep default OFF with opt-in flag, SIM/RIL startup-order delay) and r48 (GPS fixes, big cores capped at 1400 MHz).
+- 繼承 r49（深睡預設關閉，提供手動啟用開關；SIM/RIL 啟動順序延遲）與 r48（GPS 修正、大核心上限 1400 MHz）。
+
+### Off switch / 關閉開關
+
+- Revert `R50GENPD` to previous kernel behavior / 還原 `R50GENPD` 為舊行為：
+  - runtime (root): `su -c 'echo 0 > /sys/module/domain/parameters/r50_genpd_sync_fix'`
+  - kernel cmdline: `domain.r50_genpd_sync_fix=0`
+- Enable deep sleep (default OFF from r49) / 啟用深睡（自 r49 起預設關閉）：
+  - TWRP / root flag: `mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r49_enable_ril_wl_fix`
+  - or property / 或屬性: `adb shell setprop persist.vendor.n910u.r49_ril_wl_fix 1`
+
+Flash the full ZIP. / 請刷完整 ZIP。

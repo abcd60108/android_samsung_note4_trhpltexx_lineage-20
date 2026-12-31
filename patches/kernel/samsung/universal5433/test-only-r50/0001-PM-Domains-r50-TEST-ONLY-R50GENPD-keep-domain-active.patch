@@ -1,0 +1,76 @@
+From 03e199aed5b10523bddfb0c5be84adbedc18ccbe Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@local>
+Date: Thu, 31 Dec 2026 12:08:50 +0800
+Subject: [PATCH] PM / Domains: r50 TEST ONLY (R50GENPD): keep domain active on
+ sync power_off error
+
+On Exynos5433 (N910U), exynos_genpd_power_off() returns -EBUSY (R29PD)
+for most power domains without running off_pre/s3c_pm_do_save.
+pm_genpd_poweroff() (runtime PM) already handles -EBUSY by keeping the
+domain active, whereas pm_genpd_sync_poweroff() (system suspend_noirq)
+ignored the return value, marked genpd->status = GPD_STATE_POWER_OFF,
+and decremented master sd_count. On resume_noirq, pm_genpd_sync_poweron()
+then invoked exynos_genpd_power_on() -> on_pre/on_post with unsaved
+(zeroed) CMU registers, hanging right after enable_nonboot_cpus.
+
+Check genpd->power_off() return value in pm_genpd_sync_poweroff() when
+r50_genpd_sync_fix is enabled (default 1): on non-zero return, log a
+one-line R50GENPD notice, call genpd_set_active(genpd), and return
+without setting GPD_STATE_POWER_OFF or decrementing master sd_count.
+
+Off switch: echo 0 > /sys/module/domain/parameters/r50_genpd_sync_fix
+---
+ drivers/base/power/domain.c | 20 ++++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/base/power/domain.c b/drivers/base/power/domain.c
+index 7072404c8..1adcc7d47 100644
+--- a/drivers/base/power/domain.c
++++ b/drivers/base/power/domain.c
+@@ -17,6 +17,7 @@
+ #include <linux/sched.h>
+ #include <linux/suspend.h>
+ #include <linux/export.h>
++#include <linux/moduleparam.h>
+ 
+ #define GENPD_DEV_CALLBACK(genpd, type, callback, dev)		\
+ ({								\
+@@ -814,9 +815,17 @@ static int genpd_thaw_dev(struct generic_pm_domain *genpd, struct device *dev)
+  * executed sequentially, so it is guaranteed that it will never run twice in
+  * parallel).
+  */
++/* N910U r50 TEST ONLY (R50GENPD): keep domain active when sync power_off fails
++ * (e.g. -EBUSY from R29PD), matching pm_genpd_poweroff().
++ * Off switch: echo 0 > /sys/module/domain/parameters/r50_genpd_sync_fix
++ */
++static unsigned int r50_genpd_sync_fix = 1;
++module_param(r50_genpd_sync_fix, uint, 0644);
++
+ static void pm_genpd_sync_poweroff(struct generic_pm_domain *genpd)
+ {
+ 	struct gpd_link *link;
++	int ret;
+ 
+ 	if (genpd->status == GPD_STATE_POWER_OFF)
+ 		return;
+@@ -825,8 +834,15 @@ static void pm_genpd_sync_poweroff(struct generic_pm_domain *genpd)
+ 	    || atomic_read(&genpd->sd_count) > 0)
+ 		return;
+ 
+-	if (genpd->power_off)
+-		genpd->power_off(genpd);
++	if (genpd->power_off) {
++		ret = genpd->power_off(genpd);
++		if (ret && r50_genpd_sync_fix) {
++			pr_info("R50GENPD: %s sync power_off returned %d, keeping active\n",
++				genpd->name ? genpd->name : "(null)", ret);
++			genpd_set_active(genpd);
++			return;
++		}
++	}
+ 
+ 	genpd->status = GPD_STATE_POWER_OFF;
+ 
+-- 
+2.47.3
+
