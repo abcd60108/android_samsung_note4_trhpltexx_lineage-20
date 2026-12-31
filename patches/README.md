@@ -407,6 +407,48 @@ The r18 compatibility symbol is always exported, including when the R46GPS Loope
 
 Flash the full ZIP. / 請刷完整 ZIP。
 
+## r49 (TEST ONLY) — Deep Sleep Disabled by Default + Delayed RIL Restart
+
+Based on r48. Kernel #59 and boot.img are identical to r48; r48 GPS fixes remain, and big cores stay capped at 1400 MHz. SELinux remains permissive. Flash the full ZIP; the fallback without deep-sleep auto-release is r47.
+
+以 r48 為基礎，核心 #59 與 boot.img 完全相同；保留 r48 GPS 修正，大核心仍限制在 1400 MHz，SELinux 維持 permissive。請刷完整 ZIP；若需回復，可使用不會自動深度休眠的 r47。
+
+**Before flashing, back up the EFS partition in TWRP and keep a copy off the phone.**
+**刷機前，請先在 TWRP 備份 EFS 分割區，並將一份備份保存到手機以外的地方。**
+
+- Zip: lineage-20.0-20261231-UNOFFICIAL-r5-trhpltexx-permissive.zip (617,749,273 bytes, sha256 5036243ca3630371210a5c244b8ed3a52d2c84ce3b9c65784024fd3a14393d2f)
+- boot-r49-permissive.img: 7,225,360 bytes, sha256 77e022ee77922c9618e7fcaa34c78ced2ade37f6a727405cd850e37028082694
+- Installer guard / 安裝程式檢查檔 install/bin/n910u_blcheck.sh: sha256 090fa849646feaa264d728fa34950a72d72af4726ff3197b071edb7918d34143 (unchanged)
+
+### Staged patches / 已暫存修補檔
+
+- device/samsung/trelte-common/test-only-r49/0001-trelte-common-r49-TEST-ONLY-disable-deep-sleep-and-delay-ril.patch
+- device/samsung/trhpltexx/test-only-r49/0001-trhpltexx-r49-TEST-ONLY-delay-ril-restart.patch
+
+### What changed / 變更說明
+
+1. **Deep sleep disabled by default / 預設關閉深度休眠**:
+   - r48 could hang while resuming after deep sleep. r49 defaults vendor.n910u.r48_ril_wl_disabled=1 in /system/vendor/build.prop, and the root flags stage prevents automatic release of radio-interface, as on r47. Standby battery consumption is higher.
+   - r48 從深度休眠喚醒時可能當機。r49 預設不自動釋放 radio-interface，與 r47 相同；待機耗電會較高。
+   - Opt in / 選擇啟用深度休眠測試 (reboot required / 需重新開機):
+     - TWRP: mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r49_enable_ril_wl_fix
+     - adb: adb root, then adb shell setprop persist.vendor.n910u.r49_ril_wl_fix 1
+   - Existing r48 disable controls take priority / 原有 r48 關閉開關優先:
+     - /data/vendor/n910u/r48_disable_ril_wl_fix
+     - persist.vendor.n910u.r48_ril_wl_fix=0
+   - Return to the r49 default / 恢復 r49 預設: remove r49_enable_ril_wl_fix, set persist.vendor.n910u.r49_ril_wl_fix to 0, and reboot.
+
+2. **SIM startup order / SIM 啟動順序**:
+   - CBD still starts at boot completion. An asynchronous root oneshot service waits for ril.cbd.boot_done=1, then restarts ril-daemon once. If the modem is not ready after 30 seconds, it restarts ril-daemon anyway.
+   - CBD 仍在開機完成後啟動。背景服務等待 ril.cbd.boot_done=1 後重啟一次 ril-daemon；若 30 秒內數據機未完成啟動，仍會重啟一次。
+   - Disable / 關閉此變更 (reboot required / 需重新開機; restores immediate restart / 恢復立即重啟):
+     - TWRP: mkdir -p /data/vendor/n910u && touch /data/vendor/n910u/r49_disable_ril_delay
+     - adb: adb root, then adb shell setprop persist.vendor.n910u.r49_ril_delay 0
+   - Re-enable / 重新啟用: remove r49_disable_ril_delay, set persist.vendor.n910u.r49_ril_delay to 1, and reboot.
+
+No kernel, EFS, CPU, or rild/libril binary changes. GPS and big-core switches are unchanged from r48.
+未更改核心、EFS、CPU，也未更改 rild/libril 程式；GPS 與大核心開關和 r48 相同。
+
 ## r48 (TEST ONLY) — GPS PSDS/SV Fix + Deep Sleep (`radio-interface` Wakelock) Fix
 
 Based on r47, adding two userspace fixes while keeping kernel #59, `boot.img`, and the 1400 MHz big-core cap unchanged.

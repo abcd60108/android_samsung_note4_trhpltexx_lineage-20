@@ -1,0 +1,78 @@
+Subject: [PATCH] trelte-common: r49 TEST ONLY: disable deep sleep by default and delay RIL restart
+
+Disable r48 radio-interface auto-release by default, with opt-in switches.
+Wait for modem boot before restarting ril-daemon once, with a 30 second timeout.
+---
+--- a/rootdir/etc/n910u_r46.sh
++++ b/rootdir/etc/n910u_r46.sh
+@@ -27,11 +27,59 @@
+         else
+             setprop vendor.n910u.r46_gps_disabled 0
+         fi
++        # N910U r49 TEST ONLY: keep radio-interface wakelock by default,
++        # as in r47, to avoid the r48 hang when resuming from deep sleep.
++        # r48 disable switches always take priority over r49 opt-in switches.
+         if [ -e "$FLAGS/r48_disable_ril_wl_fix" ]; then
+             setprop vendor.n910u.r48_ril_wl_disabled 1
++            note "r49: radio-interface auto-release disabled by r48 flag"
++        elif [ "$(getprop persist.vendor.n910u.r48_ril_wl_fix 1)" = "0" ]; then
++            setprop vendor.n910u.r48_ril_wl_disabled 1
++            note "r49: radio-interface auto-release disabled by r48 property"
++        elif [ -e "$FLAGS/r49_enable_ril_wl_fix" ] || [ "$(getprop persist.vendor.n910u.r49_ril_wl_fix 0)" = "1" ]; then
++            setprop vendor.n910u.r48_ril_wl_disabled 0
++            note "r49: radio-interface auto-release enabled for testing"
+         else
+-            setprop vendor.n910u.r48_ril_wl_disabled 0
++            setprop vendor.n910u.r48_ril_wl_disabled 1
++            note "r49: radio-interface auto-release disabled by default"
+         fi
++        ;;
++    ril_delay)
++        # N910U r49 TEST ONLY: restart ril-daemon once after modem boot.
++        if [ -n "$(getprop vendor.n910u.r49_ril_restart)" ]; then
++            note "r49: ril-daemon restart already handled"
++            exit 0
++        fi
++        setprop vendor.n910u.r49_ril_restart waiting
++
++        if [ -e "$FLAGS/r49_disable_ril_delay" ] || [ "$(getprop persist.vendor.n910u.r49_ril_delay 1)" = "0" ]; then
++            setprop vendor.n910u.r49_ril_restart disabled
++            note "r49: RIL delay disabled; restarting ril-daemon immediately"
++            setprop ctl.restart ril-daemon
++            exit 0
++        fi
++
++        read start rest < /proc/uptime
++        start=${start%%.*}
++        waited=0
++        note "r49: waiting up to 30s for ril.cbd.boot_done=1"
++        while :; do
++            if [ "$(getprop ril.cbd.boot_done 0)" = "1" ]; then
++                result=modem_ready
++                break
++            fi
++            read now rest < /proc/uptime
++            now=${now%%.*}
++            if [ "$waited" -ge 30 ] || [ $((now - start)) -gt 30 ]; then
++                result=timeout
++                break
++            fi
++            sleep 1
++            waited=$((waited + 1))
++        done
++        setprop vendor.n910u.r49_ril_restart "$result"
++        note "r49: restarting ril-daemon once ($result)"
++        setprop ctl.restart ril-daemon
+         ;;
+     boot)
+         sleep 3
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -421,3 +421,7 @@
+ # N910U r7 TEST BUILD ONLY: hardware watchdog via AOSP watchdogd (remove for release)
+ PRODUCT_COPY_FILES += \
+     device/samsung/trelte-common/rootdir/etc/n910u_test_watchdogd.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/n910u_test_watchdogd.rc
++
++# N910U r49 TEST ONLY: disable radio-interface auto-release by default
++PRODUCT_VENDOR_PROPERTIES += \
++    vendor.n910u.r48_ril_wl_disabled=1

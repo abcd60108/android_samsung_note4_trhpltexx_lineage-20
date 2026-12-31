@@ -1,0 +1,20 @@
+Subject: [PATCH] trhpltexx: r49 TEST ONLY: delay RIL restart until modem boot completes
+
+Keep starting cpboot-daemon at boot completion and start an asynchronous oneshot service for the RIL restart.
+---
+--- a/rootdir/etc/init.baseband.rc
++++ b/rootdir/etc/init.baseband.rc
+@@ -62,4 +62,11 @@
+     # restart RIL <--> modem stack to account for new locations
+     # r35 TEST BUILD: start modem only after Android has completed booting.
+     start cpboot-daemon
+-    restart ril-daemon
+\ No newline at end of file
++    # N910U r49 TEST ONLY: asynchronous restart after CBD finishes (30 s timeout).
++    start vendor.n910u_r49_ril_delay
++
++service vendor.n910u_r49_ril_delay /system/bin/sh /system/vendor/etc/n910u_r46.sh ril_delay
++    disabled
++    oneshot
++    user root
++    group root
